@@ -4189,6 +4189,277 @@ function cargar_factura(d){
   });
 }
 
+/* ==================================================================
+   Fase 7, Paso 6E (Feli, 21/11): LA FACTURA SIN ORDEN DE COMPRA
+   La factura varia (tablero de Facturas) o la compra de Pedidos sin orden. d = lo de datosFacturaSinOrden_: la cabecera (como la
+   carga con orden), los renglones (items: uno por cuenta, gasto o bien nuevo y tasa de IVA) y las Observaciones (todos los
+   productos). Un bien de uso nuevo se da de alta antes en Padrones → Bienes de Uso (d.alBienNuevo avisa a la app el ID y el código).
+   Frena antes de guardar (Guardar una sola vez) y en una prueba no guarda nada. Mapa: Conexion con Albor - Orden de compra/
+   Mapa de la factura sin orden en Albor.md.
+   ================================================================== */
+
+// La ventanita del renglón a la vista: elige un desplegable (jQuery, con su change) y dice cuántas opciones tiene.
+var JS_ITEM_ELEGIR = String(function(o){
+  var dlg = [].slice.call(document.querySelectorAll('.ui-dialog')).filter(function(d){ return d.offsetParent !== null && d.querySelector('#ID_IT_Tipo_Comprobante'); })[0];
+  if(!dlg) return { abierta: false };
+  var s = dlg.querySelector('#' + o.id);
+  if(!s) return { abierta: true, falta: true };
+  var ops = [].slice.call(s.options || []).map(function(x){ return x.value; });
+  var cargando = [].slice.call(s.options || []).some(function(x){ return /cargando/i.test(x.text); });
+  if(o.valor != null && o.valor !== '' && ops.indexOf(String(o.valor)) >= 0 && s.value !== String(o.valor)){
+    if(window.jQuery) window.jQuery(s).val(String(o.valor)).trigger('change');
+    else { s.value = String(o.valor); s.dispatchEvent(new Event('change', { bubbles: true })); }
+  }
+  return { abierta: true, hay: ops.indexOf(String(o.valor)) >= 0, valor: s.value, opciones: ops.length, cargando: cargando,
+           texto: s.selectedIndex >= 0 ? (s.options[s.selectedIndex] || {}).text : '' };
+});
+// La cuenta contable del renglón: el código y Tab (como una persona); devuelve el nombre que puso Albor.
+var JS_ITEM_CUENTA = String(function(o){
+  var dlg = [].slice.call(document.querySelectorAll('.ui-dialog')).filter(function(d){ return d.offsetParent !== null && d.querySelector('#ID_IT_Tipo_Comprobante'); })[0];
+  if(!dlg) return null;
+  var c = dlg.querySelector('#ID_Cta_Contable_codigo'), n = dlg.querySelector('#ID_Cta_Contable_nombre');
+  if(o.codigo){
+    var $ = window.jQuery;
+    c.focus(); c.value = o.codigo;
+    if($){ $(c).trigger('input').trigger('change').trigger($.Event('keydown', { keyCode: 9, which: 9 })).trigger('blur'); }
+    else { ['input', 'change', 'blur'].forEach(function(ev){ c.dispatchEvent(new Event(ev, { bubbles: true })); }); }
+  }
+  return { codigo: c ? c.value : '', nombre: n ? n.value : '' };
+});
+// Escribe un campo del renglón (descripción, neto, exento) en la ventanita a la vista.
+var JS_ITEM_CAMPO = String(function(o){
+  var dlg = [].slice.call(document.querySelectorAll('.ui-dialog')).filter(function(d){ return d.offsetParent !== null && d.querySelector('#ID_IT_Tipo_Comprobante'); })[0];
+  var e = dlg && dlg.querySelector('#' + o.id);
+  if(!e) return false;
+  if(window.jQuery && window.jQuery(e).autoNumeric && /formateado-autonum|importe/.test(e.className)){
+    try{ window.jQuery(e).autoNumeric('set', o.valor); }catch(x){ e.value = String(o.valor).replace('.', ','); }
+  } else e.value = o.valor;
+  ['input', 'change', 'keyup', 'blur'].forEach(function(ev){ e.dispatchEvent(new Event(ev, { bubbles: true })); });
+  if(window.jQuery) window.jQuery(e).trigger('change').trigger('blur');
+  return true;
+});
+
+/* Elige una opción en la ventanita esperando que Albor la cargue (los bienes llegan después del tipo; los centros, de la unidad). */
+async function elegirEnRenglon(pg, id, valor, etiqueta, charla, limite){
+  if(valor == null || valor === '') return false;
+  var fin = Date.now() + (limite || 25000), r = null;
+  while(Date.now() < fin){
+    r = await pg.evaluar(JS_ITEM_ELEGIR, { id: id, valor: valor });
+    if(r && r.abierta && r.valor === String(valor)) { await esperar(pg, 15000); return true; }
+    await pg.esperar(500);
+  }
+  charla.decir('   [!] ' + etiqueta + ': no pude elegir ' + valor + (r && r.opciones ? ' (Albor tiene ' + r.opciones + ' opciones)' : '') + '. Elegilo a mano.');
+  return false;
+}
+
+/* Un renglón de la factura: tipo de ítem, lo del bien o la cuenta, descripción, neto/exento, IVA, unidad y centro, y Aceptar. */
+async function renglonSinOrden(pg, it, charla, avisos){
+  var antes = (await pg.evaluar(JS_IDS_DETALLE)) || [];
+  await cerrarAnuncios(pg);
+  await pg.loc('#btAdd_DetalleGrid').click({ timeout: 15000 });
+  var fin = Date.now() + 15000;
+  while(Date.now() < fin && !((await pg.evaluar(JS_ITEM_ELEGIR, { id: 'ID_IT_Tipo_Comprobante' })) || {}).abierta) await pg.esperar(400);
+  await esperar(pg, 15000);
+  if(!(await elegirEnRenglon(pg, 'ID_IT_Tipo_Comprobante', it.tipoItem, 'Tipo de ítem', charla))) throw new Error('No pude elegir el tipo de ítem en Albor.');
+  await pg.esperar(800);
+  if(it.tipoBien){
+    await elegirEnRenglon(pg, 'ID_Tipo_Bien_Uso', it.tipoBien, 'Tipo de bien de uso', charla);
+    if(!(await elegirEnRenglon(pg, 'ID_Bien_Uso', it.bien, 'Bien de uso', charla, 30000))) avisos.push('Elegí a mano el bien de uso de «' + it.nombre + '».');
+  }
+  if(it.tipoCosto) await elegirEnRenglon(pg, 'ID_Tipo_Costo_Bien_Uso', it.tipoCosto, 'Tipo de costo', charla);
+  if(it.cuenta){
+    await pg.evaluar(JS_ITEM_CUENTA, { codigo: it.cuenta });
+    var nom = '', f2 = Date.now() + 15000;
+    while(Date.now() < f2){ nom = ((await pg.evaluar(JS_ITEM_CUENTA, {})) || {}).nombre; if(nom) break; await pg.esperar(500); }
+    if(!nom) avisos.push('Albor no trajo la cuenta ' + it.cuenta + ' en «' + it.nombre + '»: elegila a mano.');
+    await esperar(pg, 20000);
+  }
+  if(it.tipoItem !== '114') await pg.evaluar(JS_ITEM_CAMPO, { id: 'Descripcion', valor: it.descripcion });
+  if(it.neto) await pg.evaluar(JS_ITEM_CAMPO, { id: 'NG', valor: it.neto });
+  if(it.exento) await pg.evaluar(JS_ITEM_CAMPO, { id: 'EX', valor: it.exento });
+  if(it.iva) await elegirEnRenglon(pg, 'IVA', it.iva, 'IVA', charla, 8000);
+  await pg.esperar(600);
+  if(!(await elegirEnRenglon(pg, 'ID_IT_Dimension_3', it.unidad, 'Unidad de negocio', charla, 30000))) avisos.push('Elegí a mano la unidad de negocio de «' + it.nombre + '».');
+  if(!(await elegirEnRenglon(pg, 'ID_IT_Dimension_2', it.centro, 'Centro de costos', charla, 30000))) avisos.push('Elegí a mano el centro de costos de «' + it.nombre + '».');
+  // Aceptar (el de la ventanita a la vista: Albor tiene varios con el mismo id)
+  for(var k = 1; k <= 3; k++){
+    var r = await pg.evaluar(JS_RENGLON_ABIERTO, { aceptar: true });
+    if(!r || !r.abierta) break;
+    await pg.esperar(1500);
+  }
+  var f3 = Date.now() + 20000, ids = [];
+  while(Date.now() < f3){
+    ids = ((await pg.evaluar(JS_IDS_DETALLE)) || []).filter(function(id){ return antes.indexOf(id) < 0; });
+    if(ids.length) break;
+    if(!((await pg.evaluar(JS_RENGLON_ABIERTO, {})) || {}).abierta && Date.now() > f3 - 15000) await pg.esperar(500);
+    await pg.esperar(500);
+  }
+  if(!ids.length){
+    await charla.pausa('El renglón «' + it.nombre + '» (' + plataAlbor(it.neto || it.exento) + ') no quedó en la grilla: Albor pide algo que falta.\n\n' +
+                       'Completalo a mano en la ventanita y tocá su Aceptar; después tocá Seguir.', 'Seguir');
+  }
+  charla.decir('   ✓ ' + it.nombre + ' · ' + plataAlbor(it.neto || it.exento) + (it.iva ? ' + ' + it.iva.replace('IVA', 'IVA ').replace('105', '10,5') + ' %' : ''));
+}
+
+/* El alta del bien de uso nuevo en Padrones → Bienes de Uso (Feli, 20/11: como en el video). Frena para que lo revisen antes de guardar.
+   Devuelve {id, codigo}. */
+var JS_BIEN_POR_NOMBRE = String(function(nombre){
+  var q = { jqGridID: 'DetalleGrid', _search: false, rows: 500, page: 1, sidx: 'Nombre', sord: 'asc', nd: Date.now() };
+  return fetch('/1/Bienes_Uso/ObtenerLista?' + new URLSearchParams(q).toString(), { credentials: 'include' })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(j){
+      if(!j || !Array.isArray(j.rows)) return null;
+      var n = String(nombre).trim().toLowerCase();
+      var x = j.rows.filter(function(r){ return String(r.Nombre || '').trim().toLowerCase() === n; })[0];
+      return x ? { id: String(x.ID_Bien_Uso), codigo: String(x.Codigo || '') } : false;
+    }).catch(function(){ return null; });
+});
+async function altaBienUso(pg, it, charla){
+  var b = it.nuevo || {}, dt = b.datos || {};
+  var ya = await pg.evaluar(JS_BIEN_POR_NOMBRE, b.nombre);
+  if(ya && ya.id){ charla.decir('El bien de uso «' + b.nombre + '» ya está en Albor (' + ya.codigo + ').'); return ya; }
+  charla.decir('Doy de alta el bien de uso nuevo «' + b.nombre + '»…');
+  await pg.ir(C.BASE + '/1/Bienes_Uso/Create');
+  await pg.loc('#Nombre').waitFor('visible', 40000);
+  await esperar(pg, 30000);
+  await escribirCampo(pg, '#Nombre', b.nombre, { delay: 40 });
+  await elegirOpcion(pg, '#ID_Tipo_Bien_Uso', dt.tipo || it.tipoBien, 'Tipo', charla);
+  var poner = async function(id, v){ if(v === '' || v == null) return; try{ await escribirCampo(pg, id, String(v).replace('.', ','), { delay: 40 }); await pg.presionar('Tab'); }catch(e){ if(e instanceof Cortado) throw e; charla.decir('   [!] No pude poner ' + id.slice(1) + ': ponelo a mano.'); } };
+  await poner('#Fecha_Compra', dt.fechaCompra);
+  await poner('#Precio_Compra', dt.precioCompra);
+  if(dt.moneda === 'USD') await elegirOpcion(pg, '#ID_Moneda_Compra', '2', 'Moneda', charla);
+  await poner('#Anios_Vida_Util', dt.aniosVida);
+  await poner('#Valor_Residual', dt.valorResidual);
+  await poner('#Valor_Actual', dt.valorActual);
+  await poner('#FechaUltimaAmortizacion', dt.ultimaAmortizacion);
+  var casilla = async function(id, v){ try{ var marcado = await pg.evaluar("sel => { const e = document.querySelector(sel); return e ? !!e.checked : null; }", id); if(marcado !== null && marcado !== !!v) await pg.loc(id).click({ timeout: 5000 }); }catch(e){ if(e instanceof Cortado) throw e; } };
+  await casilla('#Disponible_Ordenes_Trabajo', dt.disponibleOT);
+  await casilla('#Activo', dt.activo !== false);
+  await casilla('#Es_Camion', dt.esCamion);
+  if(dt.esCamion){ await poner('#Patente_Chasis', dt.patenteChasis); await poner('#Patente_Acoplado', dt.patenteAcoplado); }
+  if(dt.unidad){ await elegirOpcion(pg, '#ID_IT_Dimension_3', dt.unidad, 'Unidad de negocio', charla); await pg.esperar(1500); }
+  if(dt.centro) await elegirOpcion(pg, '#ID_IT_Dimension_2', dt.centro, 'Centro de costos', charla);
+  if(dt.observaciones) await pg.evaluar(JS_OBSERVACIONES, { texto: dt.observaciones, dialogo: false });
+  var cod = await pg.evaluar(JS_VALOR, '#Codigo');
+  await charla.pausa('Revisá el bien de uso nuevo en Albor antes de guardarlo:\n• ' + b.nombre + ' (código ' + (cod || '?') + ')\n\nTocá Guardar y lo guardo (una sola vez). Después sigo con la factura.', 'Guardar');
+  var hallado = null;
+  var r = await tocarYEsperar(pg, '#btGuardar', async function(){ var x = await pg.evaluar(JS_BIEN_POR_NOMBRE, b.nombre); if(x && x.id) hallado = x; return !!hallado; }, 60000);
+  if(!hallado){
+    await charla.pausa((r.advertencia ? textoAdvertencia(r.advertencia, 'guardar') : 'Albor no confirmó que guardó el bien de uso.') + '\nGuardalo a mano y tocá «Ya está guardado».', 'Ya está guardado');
+    hallado = await pg.evaluar(JS_BIEN_POR_NOMBRE, b.nombre);
+  }
+  if(!hallado || !hallado.id) throw new Error('No encontré el bien de uso «' + b.nombre + '» en Albor: fijate si quedó guardado.');
+  charla.decir('Bien de uso guardado en Albor: ' + hallado.codigo + '.');
+  return hallado;
+}
+
+function cargar_factura_sin_orden(d){
+  pedirPermisoAvisos();
+  d = d || {};
+  if(!d.numero || !d.cuit || !(d.items || []).length) return Promise.resolve({ ok: false, motivo: 'Faltan datos de la factura.' });
+  return trabajo('__alborLog', async function(){
+    M.cancelar = false;
+    var charla = new Charla(function(t){ anotar(t); avisar(t); }, preguntar, function(){ return M.cancelar; });
+    var avisos = (d.avisos || []).slice();
+    try{
+      var a = await alborConSesion(), pg = a.pg;
+      // 0. Los bienes de uso nuevos, antes de la factura
+      for(var b = 0; b < d.items.length; b++){
+        var itb = d.items[b];
+        if(!itb.nuevo || itb.bien) continue;
+        if(d.prueba){ avisos.push('🧪 Prueba: el bien de uso nuevo «' + itb.nuevo.nombre + '» no se da de alta, así que su renglón queda sin el bien.'); continue; }
+        var nb = await altaBienUso(pg, itb, charla);
+        itb.bien = nb.id;
+        if(typeof d.alBienNuevo === 'function'){ try{ await d.alBienNuevo(itb.nuevo.bu, nb); }catch(e){ charla.decir('[!] No pude avisarle a la app el código del bien nuevo (' + primeraLinea(e) + ').'); } }
+      }
+      await pg.ir(C.BASE + URL_COMPRAS);
+      await esperar(pg, 40000);
+      await cerrarAnuncios(pg);
+      charla.decir('Factura ' + d.letra + ' ' + d.numeroAlbor + ' · ' + (d.emisor || d.proveedor.nombre) + ' · sin orden de compra');
+      var ya = await facturaYaEnAlbor(pg, d);
+      if(ya && ya.id){
+        charla.decir('Ya está cargada en Albor: ' + ya.ref + '.');
+        await a.cerrar(); M.albor = null;
+        return { ok: true, ya: true, prueba: false, referencia: ya.ref };
+      }
+      if(ya && ya.sinLista) charla.decir('[!] No pude mirar si ya estaba cargada: fijate en Comprobantes de Compra antes de guardar.');
+      // La cabecera: desde Mis Comprobantes AFIP si está; si no, a mano
+      var afip = null;
+      try{ afip = await pg.evaluar(JS_AFIP, { cuit: d.cuit, numero: d.numero, pv: d.puntoVenta }); }catch(e){ if(e instanceof Cortado) throw e; }
+      var fila = afip && afip[0];
+      if(fila){
+        var opciones = fila.tipos.split(',').map(function(x){ var p = x.split('|'); return { id: p[0], texto: (p[1] || '').trim() }; }).filter(function(x){ return x.id !== '0'; });
+        var tipo = opciones.filter(function(x){ return x.texto.toLowerCase() === ('factura ' + d.letra).toLowerCase(); })[0] || opciones[0];
+        if(!tipo) throw new Error('Albor no ofrece ningún tipo para esta factura en Mis Comprobantes AFIP.');
+        charla.decir('Está en Mis Comprobantes AFIP: la abro como «' + tipo.texto + '».');
+        [['neto', d.neto, fila.neto], ['IVA', d.iva, fila.iva], ['total', d.total, fila.total]].forEach(function(x){
+          var n = numAlbor(x[2]); if(x[1] != null && n != null && Math.abs(n - x[1]) > 0.009) avisos.push('AFIP dice ' + x[0] + ' ' + plataAlbor(n) + ' y la factura leída ' + plataAlbor(x[1]) + '.');
+        });
+        await pg.ir(C.BASE + URL_COMPRAS + '/CreateMisComprobantesAfip?idMiComprobanteAfip=' + encodeURIComponent(fila.id) + '&idTipoComprobante=' + encodeURIComponent(tipo.id));
+        await pg.loc('#ID_Tercero_Proveedor_codigo').waitFor('attached', 40000);
+        await esperar(pg, 40000);
+      } else {
+        charla.decir(afip === null ? '[!] No pude mirar Mis Comprobantes AFIP.' : 'No está en Mis Comprobantes AFIP.');
+        await cabeceraAMano(pg, d, charla);
+      }
+      await sinItemDeConcepto(pg, charla, 15000);
+      var moneda = await monedaDeFactura(pg, d, fila, charla, avisos);
+      var cab = await pg.evaluar(JS_CAMPOS, ['Numero_Comprobante', 'ID_Tercero_Proveedor_nombre', 'Fecha']);
+      charla.decir('Cabecera: N° ' + (cab.Numero_Comprobante || '?') + ' · ' + (cab.ID_Tercero_Proveedor_nombre || '¿proveedor?') + ' · ' + (cab.Fecha || ''));
+      if(d.observaciones && !(await pg.evaluar(JS_OBSERVACIONES, { texto: d.observaciones, dialogo: false }))) avisos.push('No pude poner las Observaciones: ponelas a mano.');
+      // Los renglones: uno por cuenta (o gasto, o bien nuevo) y tasa de IVA
+      charla.revisar();
+      charla.decir('Los renglones (' + d.items.length + ')…');
+      for(var i = 0; i < d.items.length; i++){
+        charla.revisar();
+        await renglonSinOrden(pg, d.items[i], charla, avisos);
+      }
+      var iibb = await percepcionesIIBB(pg, d, charla, avisos);
+      var adjunta = await adjuntarFactura(pg, d, charla, avisos);
+      // Control y Guardar
+      var t = await pg.evaluar(JS_TOTALES_COMPRA);
+      var tot = numAlbor(t.total), signo = d.moneda === 'USD' ? 'US$ ' : '$ ';
+      if(tot != null && d.total != null && Math.abs(tot - d.total) > 0.009)
+        avisos.push('Albor da total ' + plataAlbor(tot) + ' y la factura dice ' + signo + plataAlbor(d.total) + ' (diferencia de ' + signo + plataAlbor(Math.abs(tot - d.total)) + ').');
+      var resumen = 'Revisá la factura en Albor antes de guardarla:\n' +
+        '• Factura ' + d.letra + ' ' + d.numeroAlbor + ' · ' + (cab.ID_Tercero_Proveedor_nombre || d.proveedor.nombre) + '\n' +
+        d.items.map(function(x){ return '• ' + x.nombre + ': ' + plataAlbor(x.neto || x.exento); }).join('\n') + '\n' +
+        '• Moneda: ' + moneda + '\n' +
+        '• Neto ' + t.neto + ' · IVA ' + ([t.iva105 && numAlbor(t.iva105) ? '10,5 %: ' + t.iva105 : '', t.iva21 && numAlbor(t.iva21) ? '21 %: ' + t.iva21 : '', t.iva27 && numAlbor(t.iva27) ? '27 %: ' + t.iva27 : ''].filter(String).join(' · ') || '0,00') +
+        (iibb ? ' · Percepción IIBB ' + iibb : '') + ' · Total ' + t.total + '\n' +
+        '• Factura adjunta: ' + adjunta + '\n' +
+        '• Tipo de compra: ' + (t.tipoCompra || 'sin elegir') + ' · completá el tipo y el subtipo si hace falta' +
+        (avisos.length ? '\n\n⚠️ ' + avisos.join('\n⚠️ ') : '');
+      if(d.prueba){
+        await charla.pausa(resumen + '\n\n🧪 Es una prueba: NO la guardes. Cuando termines de mirar, tocá el botón y cerrá la pestaña de Albor sin guardar.', 'Terminar sin guardar');
+        return { ok: true, prueba: true, motivo: 'Prueba: se armó en Albor y no se guardó.' };
+      }
+      await charla.pausa(resumen + '\n\nTocá Guardar y la guardo (una sola vez).', 'Guardar');
+      charla.decir('Guardando…');
+      var hallada = null;
+      var r = await tocarYEsperar(pg, '#btGuardar', async function(){ var x = await facturaYaEnAlbor(pg, d); if(x && x.id) hallada = x; return !!hallada; }, 90000);
+      if(!hallada){
+        if(r.advertencia) await charla.pausa(textoAdvertencia(r.advertencia, 'guardar').replace('Si todavía no está guardado, lo guardo yo.', 'Guardala a mano.'), 'Ya está guardada');
+        else await charla.pausa((r.sesion ? 'Albor cerró la sesión mientras guardaba.' : r.noToco ? 'No pude tocar Guardar.' : 'Albor no confirmó que la guardó.') +
+                                '\nFijate en Albor y, si hace falta, guardala a mano. Después tocá «Ya está guardada».', 'Ya está guardada');
+        hallada = await facturaYaEnAlbor(pg, d);
+      }
+      if(!hallada || !hallada.id) throw new Error('No encontré la factura en la lista de Comprobantes de Compra de Albor: fijate si quedó guardada.');
+      charla.decir('Guardada en Albor: ' + hallada.ref + '.');
+      await a.cerrar(); M.albor = null;
+      avisarCompu('Listo: la factura quedó en Albor', hallada.ref, false);
+      return { ok: true, prueba: false, referencia: hallada.ref };
+    }catch(e){
+      if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste la carga de la factura. En Albor no se guardó la factura (salí de la pantalla sin guardar).' };
+      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      avisarCompu('La factura no quedó cargada en Albor', motivoDe(e), false);
+      return { ok: false, motivo: motivoDe(e) };
+    }finally{
+      M.esperando = null;
+    }
+  });
+}
+
 window.AlborExt = {
   buscar: buscar,
   registro: function(){ return REGISTRO.slice(); },
@@ -4200,6 +4471,7 @@ window.AlborExt = {
     cargar_orden_compra: cargar_orden_compra,          // Fase 6, Paso 5
     cargar_orden_insumos: cargar_orden_insumos,        // Fase 6-ter, Paso 4
     cargar_factura: cargar_factura,                    // Fase 6-bis, Paso 2
+    cargar_factura_sin_orden: cargar_factura_sin_orden,  // Fase 7, Paso 6E
     responder_carga: responder_carga,
     cerrar_albor: cerrar_albor,
     abrir_carpeta: abrir_carpeta,

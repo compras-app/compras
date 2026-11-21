@@ -699,8 +699,9 @@ async function cargarFacturaEnAlbor(r) {
   const motivo = !t.factura ? 'Primero adjuntá la factura.'
     : !l ? 'Primero dejá que la IA lea la factura («🤖 Leer la factura»).'
     : l.comparacion && l.comparacion.graves.length && !l.revisada ? 'La factura no coincide con esta compra: revisala y tocá «✅ Ya lo revisé» para cargarla igual.'
-    : t.entero || !t.numeroOrden ? 'Esta compra no tiene orden de compra en Albor: la factura se carga a mano.'
     : !(await hayExtensionAlbor()) ? 'Para cargarla sola hace falta la compu con la extensión de Albor.' : '';
+  // Fase 7, Paso 6E (Feli, 21/11): sin orden de compra se carga con la cuenta de cada producto (renglones por cuenta)
+  if (!motivo && (t.entero || !t.numeroOrden)) { const xs = await cargarSinOrdenEnAlbor(t.id, false); cargarTarjetaContable(); cargarContable(); return xs; }
   if (motivo) {
     const ir = await dialogo({ titulo: 'Cargar la factura en Albor', texto: motivo,
       botones: [{ texto: 'Abrir Albor para cargarla a mano', clase: 'btn2', valor: true }, { texto: 'Volver', valor: null }] });
@@ -748,10 +749,10 @@ async function cargarFacturaEnAlbor(r) {
 async function cargarTodasEnAlbor() {
   const l = (CT.datos && CT.datos.recibido || []).filter(pasaFiltrosContables);
   const cargada = function (t) { return t.factura && t.factura.albor && t.factura.albor.estado === 'Cargada'; };
-  const va = l.filter(function (t) { return t.numeroOrden && t.factura && ['ok', 'aviso'].indexOf(t.factura.estado) !== -1 && !cargada(t); });
+  const va = l.filter(function (t) { return t.motivo !== 'Orden de compra pendiente' && t.factura && ['ok', 'aviso'].indexOf(t.factura.estado) !== -1 && !cargada(t); });
   const n = function (f) { return l.filter(f).length; };
-  const pend = n(function (t) { return t.motivo === 'Orden de compra pendiente'; }), sinOC = n(function (t) { return !t.numeroOrden && t.motivo !== 'Orden de compra pendiente'; });
-  const mal = n(function (t) { return t.numeroOrden && t.factura && ['grave', 'sinLeer'].indexOf(t.factura.estado) !== -1; }), ya = n(cargada);
+  const pend = n(function (t) { return t.motivo === 'Orden de compra pendiente'; }), sinOC = 0;      // Paso 6E: las sin orden también se cargan
+  const mal = n(function (t) { return t.motivo !== 'Orden de compra pendiente' && t.factura && ['grave', 'sinLeer'].indexOf(t.factura.estado) !== -1; }), ya = n(cargada);
   const salteadas = [pend ? pend + ' con la orden de compra pendiente' : '', sinOC ? sinOC + ' sin orden de compra (por ahora se cargan a mano)' : '',
                      mal ? mal + ' que no coinciden o sin leer (revisalas primero)' : '', ya ? ya + ' ya cargadas' : ''].filter(String);
   if (!va.length) return dialogo({ titulo: 'Cargar en Albor', texto: 'No hay facturas para cargar solas.' + (salteadas.length ? ' Quedan afuera: ' + salteadas.join(', ') + '.' : ''),
@@ -1941,6 +1942,8 @@ $('fc-hist-b').addEventListener('click', function () { FC.verHist = !FC.verHist;
 $('fc-imprimir-b').hidden = !hayMouse();
 $('fc-imprimir-b').addEventListener('click', function () { abrir('cimprimir'); });
 $('fc-subir-b').addEventListener('click', function () { $('fc-subir').click(); });
+$('fc-albor-b').hidden = !hayMouse();
+$('fc-albor-b').addEventListener('click', cargarListaEnAlbor);
 
 /** "＋ Subir factura" (una que llegó en papel o por WhatsApp): PDF o foto, hasta 6 MB. Entra a Entrantes y la IA la lee. */
 $('fc-subir').addEventListener('change', async function (e) {
@@ -2007,7 +2010,8 @@ function htmlAccionesFactura(d) {
   if (col === 'entrantes') bs.push(b('controlando', 'Mandar a controlar'), b('aprobar-pedir', 'Mandar a aprobar'), b('lista', 'Lista para cargar'));
   else if (col === 'controlando') bs.push(b('aprobar-pedir', 'Mandar a aprobar'), b('lista', 'Lista para cargar'), b('entrantes', 'Volver a Entrantes', 'link-gris'));
   else if (col === 'aprobacion') bs.push(b('controlando', 'Mandar a controlar'), b('lista', 'Lista para cargar'));
-  else if (col === 'lista') bs.push(b('cargada', 'Ya la cargué en Albor', 'btn'), b('controlando', 'Mandar a controlar'), b('aprobar-pedir', 'Mandar a aprobar'));
+  else if (col === 'lista') bs.push(b('albor', '🧾 Cargar en Albor', 'btn'), b('albor-prueba', '🧪 Probar en Albor (sin guardar)'), b('cargada', 'Ya la cargué en Albor'),
+                                     b('controlando', 'Mandar a controlar'), b('aprobar-pedir', 'Mandar a aprobar'));
   else bs.push(b('entrantes', 'Volver a Entrantes'));
   if (col !== 'finalizado' && col !== 'historial') bs.push(b('compra', '🔗 Adjuntar a una orden de compra'), b('descartar', '🗑️ Descartar', 'link-gris'));
   return h + '<div class="mf-botones fc-acciones">' + bs.join('') + '</div>';
@@ -2017,6 +2021,7 @@ async function accionFactura(que) {
   const d = CD.d, id = d.id;
   let x;
   if (que === 'lista' && d.imputacion && !d.imputacion.completa) return aviso(d.imputacion.falta, 'bad');     // Paso 6B (Feli, 21/11)
+  if (que === 'albor' || que === 'albor-prueba') { await cargarSinOrdenEnAlbor(id, que === 'albor-prueba'); cargarDoc(); cargarFacturasT(); return; }   // Paso 6E
   if (['controlando', 'lista', 'entrantes'].indexOf(que) !== -1) {
     if (que === 'lista' && d.columna === 'aprobacion' && !(await dialogo({ titulo: 'Lista para cargar', texto: 'Todavía espera la aprobación de ' + d.tablero.aprobacion.aprueba + '. ¿La pasás igual?',
         botones: [{ texto: 'Sí, pasarla', clase: 'btn', valor: true }, { texto: 'Volver', valor: null }] }))) return;
@@ -2440,5 +2445,74 @@ async function nuevoBienUsoUI(donde) {
     aviso('Listo: el bien de uso quedó en el padrón. Elegilo en ✏️ Editar cuentas → «Compra de un bien de uso nuevo».');
     editarCuentasUI();
   }
+}
+
+/* ---------- Fase 7, Paso 6E (Feli, 21/11): la factura sin orden de compra en Albor, con la extensión ----------
+   La de Facturas (con su imputación) y la compra de Pedidos sin orden (con la cuenta de cada producto). La extensión arma la
+   factura (y antes da de alta el bien de uso nuevo), frena antes de guardar y avisa cómo terminó. prueba: arma todo y no guarda. */
+async function cargarSinOrdenEnAlbor(id, prueba) {
+  if (!(await hayExtensionAlbor())) {
+    const ir = await dialogo({ titulo: 'Cargar en Albor', texto: 'Para cargarla sola hace falta la compu con la extensión de Albor.',
+      botones: [{ texto: 'Abrir Albor para cargarla a mano', clase: 'btn2', valor: true }, { texto: 'Volver', valor: null }] });
+    if (ir) window.open('https://laquimerasa.alboragro.com/1/Comprobantes_Compra/Create', '_blank', 'noopener');
+    return { ok: false, salteada: true };
+  }
+  const d = await api('datosFacturaSinOrden', id);
+  if (!d.ok) { aviso(d.sinConexion ? '📶 Hace falta señal para cargar la factura.' : d.error, 'bad'); return { ok: false }; }
+  const f = d.factura;
+  if (prueba) f.prueba = true;
+  OC_ALBOR.abrir(f.prueba ? '🧪 Probando la factura en Albor (no se guarda)' : 'Cargando la factura en Albor');
+  if (f.archivo) {
+    const a = await apiLenta('verArchivo', f.archivo.id);
+    if (a.ok) f.archivoDatos = { nombre: f.archivo.nombre || a.nombre, mime: a.mime || 'application/pdf', datos: a.datos };
+  }
+  // El bien de uso nuevo: apenas queda en Albor, la app guarda su ID y su código (así no se da de alta dos veces)
+  f.alBienNuevo = async function (bu, nb) { const y = await api('bienNuevoEnAlbor', bu, nb); if (!y.ok) throw new Error(y.error || 'sin respuesta'); };
+  const abandono = new Promise(function (ok) {
+    OC_ALBOR.abandonar = function () {
+      try { window.AlborExt.api.responder_carga('cancelar'); } catch (e) {}
+      ok({ ok: false, cancelado: true, abandonada: true, motivo: 'Cancelaste la carga de la factura. En Albor no se guardó la factura.' });
+    };
+  });
+  let x;
+  try { x = await Promise.race([window.AlborExt.api.cargar_factura_sin_orden(f), abandono]); }
+  catch (e) { x = { ok: false, motivo: String(e && e.message || e) }; }
+  const reg = x.ok ? '' : registroAlbor();
+  OC_ALBOR.cerrar();
+  if (!x.cancelado) await api('facturaSinOrdenEnAlbor', id, { ok: !!x.ok, prueba: !!x.prueba, referencia: x.referencia || '', motivo: x.motivo || '' });
+  if (x.ok) aviso(x.prueba ? '🧪 Listo: se armó en Albor y no se guardó (es una prueba). Cerrá la pestaña de Albor sin guardar.'
+                           : '✅ La factura quedó cargada en Albor' + (x.referencia ? ': ' + x.referencia : '') + (x.ya ? ' (ya estaba).' : '.'));
+  else {
+    const cuerpo = document.createElement('div');
+    cuerpo.className = 'cuerpo';
+    cuerpo.innerHTML = '<p>' + esc(x.motivo || 'No se pudo cargar.') + '</p>' +
+      (reg ? '<details><summary>Lo último que pasó (para mandárselo a Claude)</summary><pre class="oc-albor-reg">' + esc(reg) + '</pre></details>' : '');
+    await dialogo({ titulo: x.cancelado ? 'Se canceló la carga' : 'La factura no quedó cargada', cuerpo: cuerpo, botones: [{ texto: 'Entendido', clase: 'btn', valor: true }] });
+  }
+  return x;
+}
+
+/** Facturas: "🧾 Cargar en Albor" todas las de Lista para cargar, de a una (frena antes de guardar cada una). */
+async function cargarListaEnAlbor() {
+  const l = ((FC.datos && FC.datos.lista) || []).filter(function (d) { return !(d.tablero && d.tablero.albor && d.tablero.albor.estado === 'Cargada'); });
+  if (!l.length) return dialogo({ titulo: 'Cargar en Albor', texto: 'No hay facturas en «Lista para cargar».', botones: [{ texto: 'Entendido', clase: 'btn', valor: true }] });
+  if (!(await hayExtensionAlbor())) return aviso('Para cargarlas en Albor hace falta la compu con la extensión de Albor.', 'bad');
+  const si = await dialogo({ titulo: '🧾 Cargar en Albor', texto: 'Se cargan ' + l.length + (l.length === 1 ? ' factura' : ' facturas') + ' de «Lista para cargar», una detrás de otra. ' +
+      'En cada una, la carga frena antes de guardar: controlala en Albor, completá el tipo de compra si hace falta y tocá «Guardar» para seguir con la siguiente.',
+    botones: [{ texto: 'Empezar', clase: 'btn', valor: true }, { texto: 'Volver', valor: null }] });
+  if (!si) return;
+  let hechas = 0;
+  for (let i = 0; i < l.length; i++) {
+    aviso('🧾 Factura ' + (i + 1) + ' de ' + l.length + ': ' + ((l[i].factura && l[i].factura.emisor) || l[i].nombre || ''));
+    const x = await cargarSinOrdenEnAlbor(l[i].id, false);
+    if (x && x.ok) hechas++;
+    if (x && x.cancelado) break;
+    if (x && !x.ok && !x.salteada && i < l.length - 1) {
+      const seguir = await dialogo({ titulo: '¿Seguir con la siguiente?', texto: 'Quedan ' + (l.length - i - 1) + '.', botones: [{ texto: 'Seguir', clase: 'btn', valor: true }, { texto: 'Parar acá', valor: null }] });
+      if (!seguir) break;
+    }
+  }
+  aviso('Listo: ' + hechas + (hechas === 1 ? ' factura cargada' : ' facturas cargadas') + ' en Albor.');
+  cargarFacturasT();
 }
 
