@@ -6325,6 +6325,10 @@
     limpiarErrorP();
 
     var pedido = PEDIDO_ELEGIDO, manual = !!(PEDIDO && PEDIDO.manual);
+    /* Feli (2/12): la lista y la fecha de ESTA transferencia, tomadas al tocar "Cargar en Albor". Mientras Albor carga se
+       puede abrir otro pedido en la pantalla, y antes al terminar se anotaba ese (la manual de 18 guantes del 2/12 quedó con
+       los 51 insumos del pedido de Fernando). */
+    var itemsCarga = ANALISIS.items.slice(), fechaCarga = $('pfecha').value;
     var archivos;
     try{ archivos = [archivoParaPython(await libroTransferencia()), archivoParaPython(await libroPendientes())].filter(Boolean); }
     catch(e){ errorP(e.message || String(e)); return; }
@@ -6357,9 +6361,9 @@
        pendientes, igual que uno que mandó la granja. */
     var avisoManualAlbor = '';
     if(manual && r && r.ok && hechos.length){
-      var pm = { id: 'T' + nuevoId().slice(1), granja: granjaDeEnvio(dest), fecha: $('pfecha').value,
+      var pm = { id: 'T' + nuevoId().slice(1), granja: granjaDeEnvio(dest), fecha: fechaCarga,
                  observaciones: 'Transferencia manual', manual: true,
-                 items: ANALISIS.items.map(function(i){ return { cod: i.cod, nombre: i.nombre, cantidad: i.pedido, cuenta: i.cuenta || '' }; }) };
+                 items: itemsCarga.map(function(i){ return { cod: i.cod, nombre: i.nombre, cantidad: i.pedido, cuenta: i.cuenta || '' }; }) };
       var cm = await api('enviarPedidoGranja', pm);
       // Feli (18/11): si el servidor no contestó, va por la bandeja (con su ID no se repite) y el Transferido sale detrás
       if(!cm.ok && (cm.reintentar || cm.lento || cm.sinConexion)){
@@ -6389,9 +6393,9 @@
       var pend = pedido.modo === 'pendientes';
       var claveB = pend
         ? bandeja.agregar('marcarPendientesTransferidos', [pedido.id, { comprobantes: nros,
-            items: ANALISIS.items.map(function(i){ return { cod: i.cod, transferido: i.total }; }) }], 'anotar los pendientes transferidos de ' + (pedido.granja || ''))
+            items: itemsCarga.map(function(i){ return { cod: i.cod, transferido: i.total }; }) }], 'anotar los pendientes transferidos de ' + (pedido.granja || ''))
         : bandeja.agregar('marcarTransferido', [pedido.id, { comprobantes: nros,
-            items: ANALISIS.items.map(function(i){ return { cod: i.cod, transferido: i.total, pendiente: i.pendiente }; }) }],
+            items: itemsCarga.map(function(i){ return { cod: i.cod, transferido: i.total, pendiente: i.pendiente }; }) }],
             'anotar como Transferido el pedido de ' + (pedido.granja || ''));
       var hasta = Date.now() + 30000;
       while(claveB && bandeja.pendiente(claveB) && Date.now() < hasta) await new Promise(function(ok){ setTimeout(ok, 1000); });
