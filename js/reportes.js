@@ -394,11 +394,60 @@ function tablasEgresos(r) {
           .concat(r.granjas.map(function (g) { return p.granjas && p.granjas[g] ? nro(p.granjas[g]) : ''; }))
           .concat(r.meses.length > 1 ? r.meses.map(function (m) { return p.meses && p.meses[m] ? nro(p.meses[m]) : ''; }) : []);
       }), vacio: 'Ningún egreso en estas fechas.' },
+    tablaCuentaMes(r.porCuenta),
     { titulo: 'Por granja y cuenta', cab: ['Granja', 'Cuenta', 'Comprobantes', 'Productos', 'Precio total'],
       filas: r.porGranja.map(function (g) { return [g.granja, g.cuenta, nro(g.comprobantes), nro(g.productos), '$ ' + nro(g.importe || 0, 2)]; }), vacio: '' },
     { titulo: 'Comprobantes', cab: ['Fecha', 'Comprobante', 'Granja', 'Cuenta', 'Renglones', 'Cargó'],
       filas: r.comprobantes.map(function (c) { return [fechaRp(c.dia), c.comprobante, c.granja, c.cuenta, nro(c.renglones), c.quien || '']; }), vacio: '' }
   ];
+}
+
+/* Egresos por cuenta y mes (Feli, 7/12): lo egresado en pesos por cuenta contable (sin separar granjas), el mes de
+   "Hasta" y los 5 anteriores, con el precio de Albor de cada mes. Tocar un recuadro abre el detalle (abrirCuentaMes):
+   los productos de esa cuenta en ese mes, en pesos por granja. Un mes guardado antes del 7/12 puede no traerlo. */
+function tablaCuentaMes(pc) {
+  const t = { titulo: 'Por cuenta y mes', cab: [], filas: [], vacio: 'Ningún egreso en estos meses.' };
+  if (!pc || !pc.meses) return Object.assign(t, { vacio: 'Este reporte no trae el cuadro por cuenta y mes.' });
+  const celda = function (cta, m, v) {
+    const sp = pc.sinPrecio && pc.sinPrecio[cta + '|' + m];
+    return { txt: v ? plataRp(v) + (sp ? ' *' : '') : (pc.detalle && pc.detalle[cta + '|' + m] ? '$ 0 *' : '—'), v: v || 0, k: v || sp ? cta + '|' + m : '' };
+  };
+  t.nota = 'En pesos: cantidad egresada × el precio de Albor de ese mes (el último que había al terminar el mes; si todavía no había, el primero que hubo después). ' +
+    'Tocá un recuadro para ver sus productos por granja.' +
+    (Object.keys(pc.sinPrecio || {}).length ? ' * = tiene productos sin precio en Albor: no suman.' : '');
+  t.cab = ['Cuenta'].concat(pc.meses.map(nombreMes));
+  t.filas = (pc.cuentas || []).map(function (c) {
+    return [c.cuenta].concat(pc.meses.map(function (m) { return celda(c.cuenta, m, c.meses[m]); }));
+  });
+  if (t.filas.length) t.filas.push([{ txt: 'Total', total: true }].concat(pc.meses.map(function (m) {
+    return { txt: pc.totales[m] ? plataRp(pc.totales[m]) : '—', v: pc.totales[m] || 0, total: true };
+  })));
+  return t;
+}
+function abrirCuentaMes(k) {
+  const pc = (RP.datos.egresos && RP.datos.egresos.r.porCuenta) || {};
+  const d = pc.detalle && pc.detalle[k];
+  if (!d) return;
+  const x = k.split('|'), cta = x[0], mes = x[1], gs = d.granjas || [];
+  const pesos = function (v) { return v === null || v === undefined ? '' : plataRp(v); };
+  const tot = {};
+  d.productos.forEach(function (p) { gs.forEach(function (g) { tot[g] = (tot[g] || 0) + (Number(p.granjas[g]) || 0); }); });
+  const total = d.productos.reduce(function (a, p) { return a + (Number(p.total) || 0); }, 0);
+  const cont = document.createElement('div');
+  cont.className = 've-tabla rp-det-cm';
+  cont.innerHTML = '<table><thead><tr><th>Producto</th><th>Precio unitario</th>' + gs.map(function (g) { return '<th>' + esc(g) + '</th>'; }).join('') +
+    '<th>Total</th></tr></thead><tbody>' +
+    d.productos.map(function (p) {
+      return '<tr><td>' + esc(p.insumo) + '</td><td>' + (p.precio === null || p.precio === undefined ? 'sin precio' : '$ ' + nro(p.precio, 2)) + '</td>' +
+        gs.map(function (g) { return '<td>' + (p.granjas[g] === undefined ? '' : p.precio === null || p.precio === undefined ? '—' : pesos(p.granjas[g])) + '</td>'; }).join('') +
+        '<td><b>' + (p.precio === null || p.precio === undefined ? '—' : pesos(p.total)) + '</b></td></tr>';
+    }).join('') +
+    '<tr class="rp-tot"><td>Total</td><td></td>' + gs.map(function (g) { return '<td>' + pesos(tot[g]) + '</td>'; }).join('') + '<td><b>' + pesos(total) + '</b></td></tr>' +
+    '</tbody></table>';
+  const panel = $('dialogo').querySelector('.panel');
+  panel.classList.add('rp-ancho');
+  dialogo({ titulo: cta + ' · ' + nombreMes(mes), cuerpo: cont, botones: [{ texto: 'Cerrar', valor: null }] })
+    .then(function () { panel.classList.remove('rp-ancho'); });
 }
 
 /* Consumo mensual (antes Stock; Feli, 13/10 y 16/10): lo egresado en el último mes exacto contra la existencia de Albor,
@@ -467,6 +516,7 @@ function htmlTabla(t, i) {
       const cls = (clic ? 'rp-clic' : '') + (t.falta && t.falta[j] ? ' rp-falta' : '');
       return '<tr' + (cls ? ' class="' + cls.trim() + '"' : '') + (clic ? ' data-t="' + i + '" data-f="' + j + '"' : '') + '>' + f.map(function (c) {
         if (c && typeof c === 'object' && c.barra !== undefined) return '<td class="rp-barra">' + (c.barra > 0 ? '<span style="width:' + Math.round(Math.min(1, c.barra) * 100) + '%"></span>' : '') + '</td>';
+        if (c && typeof c === 'object' && c.txt !== undefined) return '<td' + (c.k ? ' class="rp-celda" data-k="' + esc(c.k) + '"' : c.total ? ' class="rp-tot"' : '') + '>' + esc(c.txt) + '</td>';
         return '<td>' + esc(c) + '</td>';
       }).join('') + '</tr>';
     }).join('') + '</tbody></table></div></div>';
@@ -543,6 +593,8 @@ $('rp-cuerpo').addEventListener('click', function (e) {
   if (mes) return abrirMesGuardado(mes.dataset.mes);
   const caja = e.target.closest('.rp-caja');
   if (caja) { RP.pestana = caja.dataset.ir; pintarPestanasRp(); pintarReporte(); return; }
+  const cel = e.target.closest('td.rp-celda');
+  if (cel) return abrirCuentaMes(cel.dataset.k);
   const tr = e.target.closest('tr.rp-clic');
   if (!tr) return;
   const t = RP.tablas[Number(tr.dataset.t)], j = Number(tr.dataset.f);
@@ -594,7 +646,10 @@ $('rp-excel').addEventListener('click', async function () {
   const usados = {};
   tablas.forEach(function (t) {
     const cab = t.cab.filter(function (c, i) { return !(t.barra === i); });
-    const filas = t.filas.map(function (f) { return f.filter(function (c, i) { return !(t.barra === i); }); });
+    const filas = t.filas.map(function (f) {
+      return f.filter(function (c, i) { return !(t.barra === i); })
+        .map(function (c) { return c && typeof c === 'object' && c.txt !== undefined ? (c.v !== undefined ? c.v : c.txt) : c; });   // Por cuenta y mes: el número
+    });
     const sub = 'Del ' + fechaRp(r.desde) + ' al ' + fechaRp(r.hasta);
     const hoja = XLSX.utils.aoa_to_sheet([[t.titulo], [sub], []].concat([cab]).concat(filas));
     let nombre = t.titulo.replace(/[\\/?*[\]:]/g, '').slice(0, 28) || 'Hoja';

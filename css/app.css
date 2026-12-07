@@ -1389,3 +1389,10 @@ body[data-pantalla="cfac"] .contenido{max-width:none}
 .nb-form .fila-campos{display:flex;gap:8px;flex-wrap:wrap}
 .nb-form .fila-campos .campo{flex:1;min-width:120px}
 .nb-form textarea{width:100%;box-sizing:border-box}
+/* Reportes → Egresos, Por cuenta y mes (Feli, 7/12): cada recuadro se toca y abre el detalle */
+.ve-tabla td.rp-celda{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.ve-tabla td.rp-celda:hover{background:rgba(255,255,255,.07)}
+.ve-tabla td.rp-tot,.ve-tabla tr.rp-tot td{font-weight:700}
+.panel.chico.rp-ancho{max-width:min(1000px,96vw);margin-top:5vh}
+.rp-det-cm{max-height:65vh;overflow:auto}
+.rp-det-cm td:first-child{white-space:normal;min-width:180px}
