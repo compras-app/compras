@@ -572,31 +572,47 @@ async function confirmarCompra(aMano) {
       cuerpo.className = 'cuerpo';
       // Feli (13/11): confirmada a mano y sin orden: no hay mensaje para mandar
       const sinMensaje = online || (aMano && !conOrden);
+      // Feli (8/12): con o sin IVA, como dice el recuadro "¿Con IVA?" del presupuesto (con orden, se elige acá si no lo dice)
+      const ivaP = (op && op.conIva) || '';
+      const queIva = ivaP === 'si' ? ' con IVA' : ivaP === 'no' ? ' sin IVA' : '';
       cuerpo.innerHTML = (conNP ? '<div class="campo"><label for="cq-pedido-np">Lo que no se pidió va al pedido</label><select id="cq-pedido-np">' +
         pedidos.map(function (p) { return '<option value="' + esc(p.ref) + '">' + esc([p.sitio, p.titulo || p.ref].filter(String).join(' · ')) + '</option>'; }).join('') + '</select></div>' : '') +
         htmlOrdenEnCompra(oq) +
         (sinMensaje ? '<p class="nota">' + g.lineas.length + ' producto' + (g.lineas.length === 1 ? '' : 's') +
-                  (g.total !== null ? ', ' + esc(plata(Math.round(g.total * 100) / 100, g.moneda)) + ' sin IVA' : '') +
+                  (g.total !== null ? ', ' + esc(plata(Math.round(g.total * 100) / 100, g.moneda)) + queIva : '') +
                   (online ? '. Es un proveedor online: al tocar "Comprar" queda comprado y sale la tarjeta de seguimiento, sin mandarle ningún mensaje.</p>'
                           : '. Ya le confirmaste la compra: al tocar "Comprar" queda comprado y pasa a "En armado", sin mandarle ningún mensaje.</p>') :
-        '<p class="nota">' + g.lineas.length + ' producto' + (g.lineas.length === 1 ? '' : 's') + (g.total !== null ? ', ' + esc(plata(Math.round(g.total * 100) / 100, g.moneda)) + ' sin IVA' : '') +
+        '<p class="nota">' + g.lineas.length + ' producto' + (g.lineas.length === 1 ? '' : 's') + (g.total !== null ? ', ' + esc(plata(Math.round(g.total * 100) / 100, g.moneda)) + queIva : '') +
         (conOrden ? '. Al tocar "Comprar", queda comprado y ' + (ext ? 'se carga la orden en Albor' : 'te pido el número y el PDF de la orden') +
                     '. Con el número, al proveedor le llega el PDF de la orden con este mensaje ({numero} se completa solo). Lo podés cambiar.</p>'
                   : '. Al tocar "Comprar y mandar", ya queda comprado: sale la tarjeta de seguimiento y le llega este mensaje por WhatsApp. Lo podés cambiar.</p>') +
         '<textarea id="cq-msj" rows="' + (conOrden ? 6 : 10) + '">' + esc(conOrden ? mensajeOrden(oq) : mensajeCompra(g)) + '</textarea>' +
         // Feli (29/10): observaciones del presupuesto que van en la orden de compra (se dejan las que sirvan)
+        (conOrden ? '<label for="cq-iva" style="margin-top:10px;display:block">Los precios del presupuesto son' +
+                    (ivaP ? '' : ' <small class="nota">(el presupuesto no lo dice: elegilo para que la orden salga bien)</small>') + '</label>' +
+                    '<select id="cq-iva"><option value="">Elegí…</option><option value="no">Sin IVA (la orden suma el IVA)</option>' +
+                    '<option value="si">Con IVA (la orden dice "IVA incluido")</option></select>' : '') +
         (conOrden ? '<label for="cq-obs" style="margin-top:10px;display:block">Observaciones en la orden de compra <small class="nota">(opcional; vienen las del presupuesto: dejá las que sirvan)</small></label>' +
                     '<textarea id="cq-obs" rows="4" maxlength="1500">' + esc((op && op.observaciones) || '') + '</textarea>' : ''));
       const texto = await dialogo({ titulo: 'Comprarle a ' + g.col.nombre + (grupos.length > 1 ? ' (' + (i + 1) + ' de ' + grupos.length + ')' : ''), cuerpo: cuerpo,
-        botones: [{ texto: 'Volver', valor: null }, { texto: sinMensaje || (oq && (oq.orden || oq.prueba)) ? '🛒 Comprar' : '🛒 Comprar y mandar', clase: 'btn', valor: function () {
+        alAbrir: function () {
+          const sel = $('cq-iva');
+          if (!sel) return;
+          sel.value = ivaP;
+          const revisar = function () { $('dg-comprar').disabled = !sel.value; };
+          sel.addEventListener('change', revisar);
+          revisar();
+        },
+        botones: [{ texto: 'Volver', valor: null }, { texto: sinMensaje || (oq && (oq.orden || oq.prueba)) ? '🛒 Comprar' : '🛒 Comprar y mandar', clase: 'btn', id: 'dg-comprar', valor: function () {
           if ($('cq-pedido-np')) g.pedidoNP = $('cq-pedido-np').value;
+          g.conIva = $('cq-iva') ? $('cq-iva').value : ivaP;
           if ($('cq-obs')) g.obsOrden = $('cq-obs').value.trim();
           return sinMensaje ? '·' : $('cq-msj').value.trim();
         } }] });
       if (!texto) break;
       aviso('Comprando a ' + g.col.nombre + '…');
       const r = await apiLenta('comprar', { id: 'Z' + nuevoId(), ref: ref, proveedor: g.col.proveedor, lineas: g.lineas, texto: sinMensaje ? '' : texto, pedidoNP: g.pedidoNP || '',
-                                            textoSinOrden: conOrden ? mensajeCompra(g) : '', obsOrden: g.obsOrden || '', aMano: !!aMano });
+                                            textoSinOrden: conOrden ? mensajeCompra(g) : '', obsOrden: g.obsOrden || '', conIva: g.conIva || '', aMano: !!aMano });
       if (!r.ok && r.aprobar) { faltaAprobar = r.error; break; }
       if (!r.ok) { aviso(r.sinConexion ? '📶 Poca señal: no se pudo comprar a ' + g.col.nombre + '. Probá cuando vuelva.' : r.error, 'bad'); break; }
       compradas++;

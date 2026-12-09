@@ -1182,18 +1182,23 @@ async function armarOrdenPDF(d) {
     return [txtPDF(r.texto), txtPDF(numPDF(r.cantidad, 0) + u), r.precio === null || r.precio === undefined ? '' : mon + ' ' + numPDF(r.precio, 2),
             r.importe === null || r.importe === undefined ? '' : mon + ' ' + numPDF(r.importe, 2)];
   });
-  doc.autoTable({ startY: y + 3, margin: { left: m, right: m }, head: [['Descripción', 'Cantidad', 'Precio unitario', 'Total']], body: cuerpo,
+  const conIva = d.conIva === 'si';     // Feli (8/12): con IVA, los precios ya lo traen
+  doc.autoTable({ startY: y + 3, margin: { left: m, right: m }, head: [['Descripción', 'Cantidad', conIva ? 'Precio unitario (con IVA)' : 'Precio unitario', 'Total']], body: cuerpo,
                   styles: { fontSize: 10, cellPadding: 2, lineColor: [215, 215, 215], lineWidth: 0.2 },
                   headStyles: { fillColor: azul, textColor: 255, fontStyle: 'bold' },
                   columnStyles: { 1: { halign: 'right', cellWidth: 25 }, 2: { halign: 'right', cellWidth: 35 }, 3: { halign: 'right', cellWidth: 35, fontStyle: 'bold' } },
                   didParseCell: function (c) { if (c.section === 'head' && c.column.index > 0) c.cell.styles.halign = 'right'; } });
   y = doc.lastAutoTable.finalY + 6;
   // Totales
-  const tot = [['Subtotal (sin IVA)', d.subtotal]];
-  if (d.iva !== null && d.iva !== undefined) tot.push(['IVA', d.iva]);
-  if (d.total !== null && d.total !== undefined) tot.push(['Total', d.total]);
+  const tot = [];
+  if (conIva) tot.push(['Total (IVA incluido)', d.total]);
+  else {
+    tot.push([d.conIva === 'no' ? 'Subtotal (sin IVA)' : 'Subtotal', d.subtotal]);
+    if (d.iva !== null && d.iva !== undefined) tot.push(['IVA', d.iva]);
+    if (d.total !== null && d.total !== undefined) tot.push(['Total', d.total]);
+  }
   tot.forEach(function (t, i) {
-    const ult = i === tot.length - 1 && tot.length > 1;
+    const ult = i === tot.length - 1 && (tot.length > 1 || conIva);
     doc.setFont('helvetica', ult ? 'bold' : 'normal'); doc.setFontSize(ult ? 12 : 10); doc.setTextColor(30, 30, 30);
     doc.text(t[0], ancho - m - 45, y, { align: 'right' });
     doc.text(t[1] === null || t[1] === undefined ? '' : mon + ' ' + numPDF(t[1], 2), ancho - m, y, { align: 'right' });
