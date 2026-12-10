@@ -991,7 +991,9 @@ const OC_ALBOR = {
     }, 5000);
     if (!$('oc-albor').open) $('oc-albor').showModal();
   },
-  cerrar: function () { clearInterval(OC_ALBOR.reloj); OC_ALBOR.abandonar = null; if ($('oc-albor').open) $('oc-albor').close(); }
+  cerrar: function () { clearInterval(OC_ALBOR.reloj); OC_ALBOR.abandonar = null; if ($('oc-albor').open) $('oc-albor').close(); },
+  // Fase 7, Paso 6F: un paso más de la misma carga (arreglar la orden y después la factura): cambia el título y deja lo anotado
+  titulo: function (t) { if ($('oc-albor').open) { $('oc-albor-t').textContent = t; OC_ALBOR.ultimo = Date.now(); } else OC_ALBOR.abrir(t); }
 };
 window.__alborLog = function (t) {
   const l = $('oc-albor-log');

@@ -4190,6 +4190,237 @@ function cargar_factura(d){
 }
 
 /* ==================================================================
+   Fase 7, Paso 6F (Feli, 10/12): LA ORDEN CON LAS CUENTAS CAMBIADAS
+   Si a un producto se le cambió la cuenta (✏️ Editar cuentas de Contabilidad) después de guardar la orden en Albor, antes de
+   cargar la factura (también «anticipadamente») se arregla la orden: en Órdenes de Compra no Stockeables → Editar, a cada
+   renglón que cambió se le pone el insumo nuevo (en estas órdenes la cuenta y el centro salen del insumo), se frena para
+   controlar y se guarda una vez. Después se vuelve a bajar el PDF de Albor. Si un producto pasó a gasto de bien de uso (o a un
+   bien de uso nuevo), la orden no sirve: se elimina en Albor (frena antes) y la factura se carga sin orden.
+   o = {numero, ej, nro, clave, dias, prueba, cambios: [{fila, texto, cantidad, insumo, nombre, insumoViejo, nombreViejo}]}.
+   ================================================================== */
+
+// Los renglones de la orden abierta: [{id, insumo (el nombre), obs, cantidad, precio}].
+var JS_RENGLONES_OC = String(function(){
+  return [].slice.call(document.querySelectorAll('#DetalleGrid tr.jqgrow')).map(function(tr){
+    var c = function(col){ var td = tr.querySelector('td[aria-describedby="DetalleGrid_' + col + '"]'); return td ? String(td.getAttribute('title') || td.textContent || '').trim() : ''; };
+    return { id: tr.id, insumo: c('Insumo_No_Stockeable') || c('Resumen'), obs: c('Observaciones'), cantidad: c('Cantidad'), precio: c('Precio_Unitario'),
+             texto: String(tr.innerText || tr.textContent || '').replace(/\s+/g, ' ').trim() };
+  });
+});
+
+// La ventanita del renglón, ¿está a la vista?
+var JS_ITEM_OC_ABIERTO = String(function(){
+  var e = document.getElementById('ID_Insumo_No_Stockeable_codigo');
+  return !!(e && e.offsetParent !== null);
+});
+
+// Elimina la orden como el botón «Eliminar» de la lista (el mismo pedido que manda su confirmación). {ok} o {error}.
+var JS_ELIMINAR_ORDEN = String(function(id){
+  return new Promise(function(ok){
+    var $ = window.jQuery;
+    if(!$) return ok({ error: 'La página de Albor no terminó de cargar.' });
+    var conf = { type: 'POST', dataType: 'json', url: '/1/Ordenes_Compra_No_Stockeables/Eliminar/', data: JSON.stringify({ 'lista_ids[0]': String(id) }),
+      contentType: 'application/json',
+      error: function(x){ ok({ error: 'Albor no contestó (' + ((x && x.status) || '?') + ').' }); },
+      success: function(t){
+        var errs = [];
+        ((t && t.State) || []).forEach(function(s){ (s.Errors || []).forEach(function(e){ errs.push(String(e)); }); });
+        ok(errs.length ? { error: errs.join(' · ').slice(0, 400) } : { ok: true });
+      } };
+    if($.terraAjax) $.terraAjax(conf); else $.ajax(conf);
+  });
+});
+
+function limpioOC(t){ return String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, ''); }
+
+// La orden en la lista de Albor por la clave de sus Observaciones, controlando el número. {id, texto} (lanza si no está).
+async function ordenParaArreglar(pg, o, charla){
+  await pg.ir(C.BASE + URL_ORDENES);
+  await esperar(pg, 40000);
+  await cerrarAnuncios(pg);
+  var b = null;
+  for(var i = 0; i < 3 && (!b || b.sinLista); i++){
+    if(i){ await pg.esperar(2000); await esperar(pg, 20000); }
+    b = await pg.evaluar(JS_BUSCAR_ORDEN, { clave: o.clave, dias: Math.max(10, o.dias || 0) });
+  }
+  if(!b || b.sinLista) throw new Error('No encontré la orden ' + o.numero + ' en la lista de Albor (busqué «' + o.clave + '» en las Observaciones).');
+  var n = numeroOrden(b.texto);
+  if(n && o.numero && n !== o.numero) throw new Error('La orden de la lista dice ' + n + ' y la de la app ' + o.numero + ': revisalo a mano.');
+  charla.decir('Orden ' + (n || o.numero) + ' (Albor ' + b.id + ').');
+  return b;
+}
+
+// A qué renglón de la grilla va cada cambio: por lo que escribió el proveedor (y la cantidad); si no, por su lugar.
+function renglonesDeCambios(filas, cambios){
+  var usadas = {};
+  return cambios.map(function(c){
+    var cant = function(f){ return Math.abs((numAlbor(f.cantidad) || 0) - (Number(c.cantidad) || 0)) < 0.0001; };
+    var libres = filas.filter(function(f){ return !usadas[f.id]; });
+    var f = libres.filter(function(x){ return limpioOC(x.obs) === limpioOC(c.texto) && cant(x); })[0] ||
+            libres.filter(function(x){ return limpioOC(x.obs) === limpioOC(c.texto); })[0] ||
+            (filas[c.fila] && !usadas[filas[c.fila].id] && cant(filas[c.fila]) ? filas[c.fila] : null);
+    if(f) usadas[f.id] = true;
+    return f;
+  });
+}
+
+// Un renglón: el insumo nuevo, con la cantidad y el precio de antes (por si Albor los cambia al elegir el insumo). Lanza si no entró.
+async function insumoDeRenglon(pg, fila, c, charla){
+  await cerrarAnuncios(pg);
+  await pg.evaluar(JS_ELEGIR_RENGLON, fila.id);
+  await pg.esperar(400);
+  await pg.loc('#btEdit_DetalleGrid').click({ timeout: 15000 });
+  await pg.loc('#ID_Insumo_No_Stockeable_codigo').waitFor('visible', 15000);
+  await esperar(pg, 8000);
+  var antes = await pg.evaluar(JS_CAMPOS, ['Cantidad', 'Precio_Unitario']);
+  var nombre = await codigoConNombre(pg, 'ID_Insumo_No_Stockeable', c.insumo);
+  if(!nombre) throw new Error('Albor no encontró el insumo ' + c.insumo);
+  await pg.esperar(1500);
+  await esperar(pg, 8000);
+  for(var k = 0; k < 2; k++){
+    var ahora = await pg.evaluar(JS_CAMPOS, ['Cantidad', 'Precio_Unitario']);
+    if(antes.Cantidad && ahora.Cantidad !== antes.Cantidad) await escribirCampo(pg, '#Cantidad', antes.Cantidad, { secuencial: false });
+    if(antes.Precio_Unitario && ahora.Precio_Unitario !== antes.Precio_Unitario) await escribirCampo(pg, '#Precio_Unitario', antes.Precio_Unitario, { secuencial: false });
+    if(ahora.Cantidad === antes.Cantidad && ahora.Precio_Unitario === antes.Precio_Unitario) break;
+    await pg.esperar(800);
+  }
+  await pg.loc('#btAceptar_dialog').click({ timeout: 15000 });
+  var fin = Date.now() + 20000;
+  while(await pg.evaluar(JS_ITEM_OC_ABIERTO)){
+    if(Date.now() > fin) throw new Error('la ventanita del renglón no se cerró (Albor no lo tomó)');
+    await pg.esperar(500);
+  }
+  await esperar(pg, 10000);
+  var f2 = ((await pg.evaluar(JS_RENGLONES_OC)) || []).filter(function(x){ return x.id === fila.id; })[0];
+  if(f2 && f2.insumo && limpioOC(f2.insumo).indexOf(limpioOC(nombre)) < 0 && limpioOC(nombre).indexOf(limpioOC(f2.insumo)) < 0)
+    throw new Error('el renglón quedó con «' + f2.insumo + '»');
+  return nombre;
+}
+
+function corregir_orden_compra(o){
+  pedirPermisoAvisos();
+  o = o || {};
+  if(!o.clave || !(o.cambios || []).length) return Promise.resolve({ ok: true, nada: true });
+  return trabajo('__alborLog', async function(){
+    M.cancelar = false;
+    var charla = new Charla(function(t){ anotar(t); avisar(t); }, preguntar, function(){ return M.cancelar; });
+    try{
+      var a = await alborConSesion(), pg = a.pg;
+      charla.decir('La orden ' + o.numero + ' tiene ' + o.cambios.length + ' renglón(es) con otra cuenta: la arreglo antes de la factura.');
+      var b = await ordenParaArreglar(pg, o, charla);
+      await pg.ir(C.BASE + URL_ORDENES + '/Edit/' + encodeURIComponent(b.id));
+      await pg.loc('#btEdit_DetalleGrid').waitFor('visible', 40000);
+      await esperar(pg, 40000);
+      var filas = (await pg.evaluar(JS_RENGLONES_OC)) || [];
+      var destino = renglonesDeCambios(filas, o.cambios);
+      var hechos = [], avisos = [];
+      for(var i = 0; i < o.cambios.length; i++){
+        var c = o.cambios[i], f = destino[i];
+        charla.revisar();
+        if(!f){ avisos.push('No encontré en la orden el renglón «' + c.texto + '»: cambiale el insumo a mano a ' + c.insumo + ' · ' + c.nombre + '.'); continue; }
+        if(limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0){ hechos.push(c.texto + ': ya tenía ' + c.nombre); continue; }
+        charla.decir('Renglón «' + c.texto + '»: ' + (c.nombreViejo || c.insumoViejo) + ' → ' + c.insumo + ' · ' + c.nombre);
+        var ok = false;
+        for(var intento = 1; intento <= 2 && !ok; intento++){
+          try{ await insumoDeRenglon(pg, f, c, charla); ok = true; }
+          catch(e){
+            if(e instanceof Cortado || e instanceof Cancelado) throw e;
+            if(await M.albor.enLogin()) throw new Error('Albor cerró la sesión mientras arreglaba la orden (no se guardó nada). Entrá de nuevo y probá otra vez.');
+            charla.decir('   [!] ' + primeraLinea(e) + (intento === 1 ? ': pruebo de nuevo.' : ''));
+            await cerrarPopups(pg);
+          }
+        }
+        if(ok) hechos.push(c.texto + ': ' + (c.nombreViejo || c.insumoViejo) + ' → ' + c.nombre);
+        else avisos.push('No pude cambiar «' + c.texto + '»: ponele a mano el insumo ' + c.insumo + ' · ' + c.nombre + '.');
+      }
+      var resumen = 'Revisá la orden ' + o.numero + ' en Albor antes de guardarla. Cambié el insumo (la cuenta) de:\n• ' + (hechos.join('\n• ') || 'ningún renglón') +
+                    (avisos.length ? '\n\n⚠️ ' + avisos.join('\n⚠️ ') : '');
+      if(o.prueba){
+        await charla.pausa(resumen + '\n\n🧪 Es una prueba: NO la guardo. Tocá el botón y sigo con la factura (con la orden como estaba).', 'Seguir sin guardar');
+        await pg.ir(C.BASE + URL_ORDENES);
+        return { ok: true, prueba: true };
+      }
+      await charla.pausa(resumen + '\n\nTocá Guardar y la guardo (una sola vez). Después sigo con la factura.', 'Guardar');
+      charla.decir('Guardando la orden…');
+      var r = await tocarYEsperar(pg, '#btGuardar', async function(){
+        var u = await pg.url();
+        return u.indexOf('/Edit') < 0 && u.indexOf(URL_ORDENES) >= 0;
+      }, 90000);
+      if(!r.ok){
+        if(r.sesion && M.albor && await M.albor.enLogin()) await tocarIngresar(pg);
+        await charla.pausa((r.advertencia ? textoAdvertencia(r.advertencia, 'guardar').replace('Si todavía no está guardado, lo guardo yo.', 'Guardala a mano.')
+                            : r.sesion ? 'Albor cerró la sesión mientras guardaba la orden.' : r.noToco ? 'No pude tocar Guardar.' : 'Albor no confirmó que guardó la orden.') +
+                           '\nFijate en Albor y, si hace falta, guardala a mano. Después tocá «Ya está guardada».', 'Ya está guardada');
+      }
+      // Control: la orden guardada tiene los insumos nuevos
+      await pg.ir(C.BASE + URL_ORDENES + '/Edit/' + encodeURIComponent(b.id));
+      await pg.loc('#btEdit_DetalleGrid').waitFor('visible', 40000);
+      await esperar(pg, 40000);
+      var despues = (await pg.evaluar(JS_RENGLONES_OC)) || [];
+      var faltan = o.cambios.filter(function(c){ return !despues.some(function(f){ return limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0 && limpioOC(f.obs) === limpioOC(c.texto); }); });
+      if(faltan.length === o.cambios.length) throw new Error('La orden ' + o.numero + ' sigue con las cuentas de antes en Albor: arreglala a mano y cargá la factura de nuevo.');
+      charla.decir('Orden guardada con las cuentas nuevas.' + (faltan.length ? ' [!] Quedaron sin cambiar: ' + faltan.map(function(c){ return c.texto; }).join(', ') : ''));
+      await pg.ir(C.BASE + URL_ORDENES);
+      await esperar(pg, 40000);
+      var pdf = await pdfDeOrden(pg, b, charla);
+      return { ok: true, pdf: pdf, cambiados: o.cambios.filter(function(c){ return faltan.indexOf(c) < 0; }).map(function(c){ return c.fila; }),
+               faltan: faltan.map(function(c){ return c.texto; }) };
+    }catch(e){
+      if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste el arreglo de la orden. En Albor no se guardó nada (salí de la pantalla sin guardar).' };
+      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      avisarCompu('La orden no se arregló en Albor', motivoDe(e), false);
+      return { ok: false, motivo: motivoDe(e) };
+    }finally{
+      M.esperando = null;
+    }
+  });
+}
+
+// Feli (10/12): un producto pasó a gasto de bien de uso → la orden se elimina en Albor (frena antes) y la factura va sin orden.
+function eliminar_orden_compra(o){
+  pedirPermisoAvisos();
+  o = o || {};
+  if(!o.clave) return Promise.resolve({ ok: false, motivo: 'Faltan los datos de la orden.' });
+  return trabajo('__alborLog', async function(){
+    M.cancelar = false;
+    var charla = new Charla(function(t){ anotar(t); avisar(t); }, preguntar, function(){ return M.cancelar; });
+    try{
+      var a = await alborConSesion(), pg = a.pg;
+      var b = null;
+      try{ b = await ordenParaArreglar(pg, o, charla); }
+      catch(e){
+        if(e instanceof Cortado || e instanceof Cancelado) throw e;
+        await charla.pausa('No encontré la orden ' + o.numero + ' en Albor (¿ya se eliminó?). Fijate en Órdenes de Compra no Stockeables: si sigue estando, ' +
+                           'eliminala a mano. Después tocá Seguir y cargo la factura sin orden.', 'Seguir');
+        return { ok: true, noEstaba: true };
+      }
+      var porque = 'Ahora ' + (o.bienDeUso || []).join(', ') + (o.bienDeUso && o.bienDeUso.length === 1 ? ' es' : ' son') + ' un gasto de bien de uso, que no va en una orden de compra.';
+      if(o.prueba){
+        await charla.pausa(porque + '\n\n🧪 Es una prueba: la orden ' + o.numero + ' NO se elimina. Tocá el botón y sigo con la factura sin orden (sin guardar).', 'Seguir');
+        return { ok: true, prueba: true };
+      }
+      await charla.pausa(porque + '\n\nVoy a ELIMINAR la orden ' + o.numero + ' en Albor (no se puede deshacer) y después cargo la factura sin orden. ' +
+                         'Si no querés, tocá «Cancelar la carga».', 'Eliminar la orden');
+      charla.decir('Elimino la orden ' + o.numero + '…');
+      var r = await pg.evaluar(JS_ELIMINAR_ORDEN, b.id);
+      if(!r || r.error) throw new Error('Albor no eliminó la orden ' + o.numero + ': ' + ((r && r.error) || 'sin respuesta') + '. Si tiene una factura vinculada, desvinculala primero.');
+      await pg.esperar(1500);
+      var sigue = await pg.evaluar(JS_BUSCAR_ORDEN, { clave: o.clave, dias: Math.max(10, o.dias || 0) });
+      if(sigue && sigue.id) throw new Error('Albor dijo que la eliminó, pero la orden ' + o.numero + ' sigue en la lista: fijate a mano.');
+      charla.decir('Orden ' + o.numero + ' eliminada en Albor.');
+      return { ok: true };
+    }catch(e){
+      if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste: la orden no se eliminó y la factura no se cargó.' };
+      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      avisarCompu('La orden no se eliminó en Albor', motivoDe(e), false);
+      return { ok: false, motivo: motivoDe(e) };
+    }finally{
+      M.esperando = null;
+    }
+  });
+}
+
+/* ==================================================================
    Fase 7, Paso 6E (Feli, 21/11): LA FACTURA SIN ORDEN DE COMPRA
    La factura varia (tablero de Facturas) o la compra de Pedidos sin orden. d = lo de datosFacturaSinOrden_: la cabecera (como la
    carga con orden), los renglones (items: uno por cuenta, gasto o bien nuevo y tasa de IVA) y las Observaciones (todos los
@@ -4472,6 +4703,8 @@ window.AlborExt = {
     cargar_orden_insumos: cargar_orden_insumos,        // Fase 6-ter, Paso 4
     cargar_factura: cargar_factura,                    // Fase 6-bis, Paso 2
     cargar_factura_sin_orden: cargar_factura_sin_orden,  // Fase 7, Paso 6E
+    corregir_orden_compra: corregir_orden_compra,      // Fase 7, Paso 6F (Feli, 10/12)
+    eliminar_orden_compra: eliminar_orden_compra,
     responder_carga: responder_carga,
     cerrar_albor: cerrar_albor,
     abrir_carpeta: abrir_carpeta,

@@ -392,7 +392,8 @@ async function editarCuentasUI() {
   aviso('Guardando…');
   const x = await api('cambiarCuentaProductos', id, cambios);
   if (!x.ok) return aviso(x.sinConexion ? '📶 Hace falta señal para cambiar las cuentas.' : x.error, 'bad');
-  aviso(x.avisoOrden ? 'Listo. Ojo: la orden de compra ya estaba en Albor con las cuentas de antes; cambiala allá si hace falta.' : 'Listo: se cambiaron las cuentas.');
+  // Fase 7, Paso 6F (Feli, 10/12): la orden ya guardada en Albor se arregla sola al cargar la factura (o se elimina, si es un gasto de bien de uso)
+  aviso(x.avisoOrden ? 'Listo. La orden de compra ya estaba en Albor con las cuentas de antes: se arregla sola al cargar la factura en Albor.' : 'Listo: se cambiaron las cuentas.');
   cargarTarjetaContable(); cargarContable();
 }
 
@@ -708,9 +709,16 @@ async function cargarFacturaEnAlbor(r) {
     if (ir) a();
     return { ok: false, salteada: true };
   }
-  const d = await api('datosFacturaAlbor', t.id);
+  let d = await api('datosFacturaAlbor', t.id);
   if (!d.ok) { aviso(d.sinConexion ? '📶 Hace falta señal para cargar la factura.' : d.error, 'bad'); return { ok: false }; }
-  OC_ALBOR.abrir('Cargando la factura en Albor');
+  // Fase 7, Paso 6F (Feli, 10/12): un producto pasó a gasto de bien de uso → se elimina la orden y va sin orden;
+  // otra cuenta después de guardar la orden → primero se arregla la orden en Albor
+  if (d.sinOrden) { const xs = await ordenABienDeUso(t, d.eliminar); cargarTarjetaContable(); cargarContable(); return xs; }
+  if (d.factura.arreglo) {
+    const ar = await arreglarOrdenEnAlbor(t.id, d.factura.arreglo);
+    if (!ar.ok) { cargarTarjetaContable(); cargarContable(); return ar; }
+  }
+  OC_ALBOR.titulo('Cargando la factura en Albor');
   // Feli (6/11): la factura va adjunta en Albor; si no se puede traer, la extensión avisa que se adjunte a mano
   if (d.factura.archivo) {
     const f = await apiLenta('verArchivo', d.factura.archivo.id);
@@ -739,6 +747,65 @@ async function cargarFacturaEnAlbor(r) {
   }
   cargarTarjetaContable(); cargarContable();
   return x;
+}
+
+/* ---------- Fase 7, Paso 6F (Feli, 10/12): la orden con las cuentas cambiadas ----------
+   Si en ✏️ Editar cuentas se cambió la cuenta de un producto después de guardar la orden en Albor, antes de la factura la
+   extensión arregla la orden (el insumo de cada renglón) y frena antes de guardarla. Si un producto pasó a gasto de bien de
+   uso, la orden se elimina en Albor (frena antes) y la factura se carga sin orden. Vale para «Cargar la factura en Albor»,
+   «Cargar en Albor anticipadamente» y «🧾 Cargar en Albor» de Recibidas. */
+function conAbandonoAlbor(promesa, motivo) {
+  const abandono = new Promise(function (ok) {
+    OC_ALBOR.abandonar = function () {
+      try { window.AlborExt.api.responder_carga('cancelar'); } catch (e) {}
+      ok({ ok: false, cancelado: true, abandonada: true, motivo: motivo });
+    };
+  });
+  return Promise.race([promesa, abandono]).catch(function (e) { return { ok: false, motivo: String(e && e.message || e) }; });
+}
+
+async function dialogoNoAlbor(x, titulo, extra) {
+  const reg = x.ok || x.cancelado ? '' : registroAlbor();
+  OC_ALBOR.cerrar();
+  const cuerpo = document.createElement('div');
+  cuerpo.className = 'cuerpo';
+  cuerpo.innerHTML = '<p>' + esc(x.motivo || titulo) + '</p>' + (extra ? '<p class="nota">' + esc(extra) + '</p>' : '') +
+    (reg ? '<details><summary>Lo último que pasó (para mandárselo a Claude)</summary><pre class="oc-albor-reg">' + esc(reg) + '</pre></details>' : '');
+  await dialogo({ titulo: x.cancelado ? 'Se canceló' : titulo, cuerpo: cuerpo, botones: [{ texto: 'Entendido', clase: 'btn', valor: true }] });
+}
+
+async function arreglarOrdenEnAlbor(id, arreglo) {
+  OC_ALBOR.abrir('Arreglando la orden ' + arreglo.numero + ' en Albor (cuentas cambiadas)');
+  const x = await conAbandonoAlbor(window.AlborExt.api.corregir_orden_compra(arreglo), 'Cancelaste el arreglo de la orden. En Albor no se guardó nada y la factura no se cargó.');
+  if (!x.ok) { await dialogoNoAlbor(x, 'La orden no se arregló', 'La factura se carga cuando la orden tenga las cuentas nuevas.'); return x; }
+  if (x.prueba) return x;
+  const pdf = x.pdf ? { id: 'J' + nuevoId(), nombre: 'Orden de compra ' + arreglo.numero + ' (Albor, cuentas corregidas)', base64: x.pdf } : null;
+  const y = await apiLenta('ordenCorregidaEnAlbor', id, x.cambiados || [], pdf);
+  if (!y.ok) { await dialogoNoAlbor({ ok: false, motivo: y.sinConexion ? '📶 La orden quedó arreglada en Albor, pero no hubo señal para anotarlo. Tocá «Cargar» de nuevo: la encuentra arreglada y sigue.' : y.error }, 'La orden no se anotó'); return { ok: false }; }
+  if (x.faltan && x.faltan.length) {
+    await dialogoNoAlbor({ ok: false, motivo: 'En la orden quedaron renglones con la cuenta de antes: ' + x.faltan.join(', ') + '.' },
+                         'La orden quedó a medias', 'Cambiales el insumo a mano en Albor y tocá «Cargar» de nuevo: la factura no se cargó.');
+    return { ok: false };
+  }
+  return x;
+}
+
+async function ordenABienDeUso(t, e) {
+  const uno = (e.bienDeUso || []).length === 1;
+  const si = await dialogo({ titulo: 'Pasó a gasto de bien de uso',
+    texto: (e.bienDeUso || []).join(', ') + (uno ? ' ahora es' : ' ahora son') + ' un gasto de bien de uso, que no va en una orden de compra. ' +
+      'Se elimina la orden ' + e.numero + ' en Albor (antes de eliminarla, la carga frena para que confirmes) y la factura se carga sin orden.' +
+      (e.prueba ? ' 🧪 Es una prueba: la orden no se elimina y la factura no se guarda.' : ''),
+    botones: [{ texto: 'Seguir', clase: 'btn', valor: true }, { texto: 'Volver', valor: null }] });
+  if (!si) return { ok: false, salteada: true };
+  OC_ALBOR.abrir('Eliminando la orden ' + e.numero + ' en Albor');
+  const x = await conAbandonoAlbor(window.AlborExt.api.eliminar_orden_compra(e), 'Cancelaste: la orden no se eliminó y la factura no se cargó.');
+  if (!x.ok) { await dialogoNoAlbor(x, 'La orden no se eliminó', 'La factura no se cargó.'); return x; }
+  if (!x.prueba) {
+    const y = await api('ordenEliminadaEnAlbor', t.id);
+    if (!y.ok) { await dialogoNoAlbor({ ok: false, motivo: y.sinConexion ? '📶 La orden se eliminó en Albor, pero no hubo señal para anotarlo. Tocá «Cargar» de nuevo.' : y.error }, 'No se anotó'); return { ok: false }; }
+  }
+  return cargarSinOrdenEnAlbor(t.id, false);
 }
 
 /**
@@ -2461,7 +2528,7 @@ async function cargarSinOrdenEnAlbor(id, prueba) {
   if (!d.ok) { aviso(d.sinConexion ? '📶 Hace falta señal para cargar la factura.' : d.error, 'bad'); return { ok: false }; }
   const f = d.factura;
   if (prueba) f.prueba = true;
-  OC_ALBOR.abrir(f.prueba ? '🧪 Probando la factura en Albor (no se guarda)' : 'Cargando la factura en Albor');
+  OC_ALBOR.titulo(f.prueba ? '🧪 Probando la factura en Albor (no se guarda)' : 'Cargando la factura en Albor');
   if (f.archivo) {
     const a = await apiLenta('verArchivo', f.archivo.id);
     if (a.ok) f.archivoDatos = { nombre: f.archivo.nombre || a.nombre, mime: a.mime || 'application/pdf', datos: a.datos };
