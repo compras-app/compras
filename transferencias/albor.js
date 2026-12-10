@@ -2648,6 +2648,13 @@ function avisar(texto){
 }
 
 /* El error, en una línea. Si se cerró la pestaña de Albor en el medio, dicho simple. */
+// Feli (10/12): en Safari la pila de un error no trae el mensaje («@…albor.js:451:41»): va el mensaje y después la pila.
+function textoDeError(e){
+  var m = (e && e.message) ? String(e.message) : String(e);
+  var st = (e && e.stack) ? String(e.stack) : '';
+  return (st.indexOf(m) >= 0 ? st : m + (st ? '\n' + st : '')).slice(0, 600);
+}
+
 function motivoDe(e){
   var t = primeraLinea(e, 200);
   if(e instanceof Cortado) return t;
@@ -2678,7 +2685,7 @@ async function trabajo(salida, fn){
     await Mano.pedirSeguro('ocupar', {}, 15000);
     return await fn();
   }catch(e){
-    anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+    anotar('ERROR: ' + textoDeError(e));
     return { ok: false, motivo: motivoDe(e) };
   }finally{
     clearInterval(latido);
@@ -2951,7 +2958,7 @@ function cargar(hacer, base, etiqueta, archivos, alFinal){
       if(e instanceof Cancelado)
         return { ok: false, cancelado: true, hechos: hechos, carpeta: carpeta,
                  motivo: 'Cancelaste la carga. Lo que ya estaba en Albor quedó cargado.' };
-      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      anotar('ERROR: ' + textoDeError(e));
       avisarCompu('La carga en Albor no terminó', motivoDe(e), false);
       return { ok: false, hechos: hechos, carpeta: carpeta, motivo: motivoDe(e) };
     }finally{
@@ -3192,7 +3199,8 @@ async function proveedorDeOrden(pg, p, charla){
     if(cuantas === 1){
       await pg.evaluar(JS_FILAS_PROVEEDOR, true);          // la elige (clic en la fila, como jqGrid)
       await pg.esperar(300);
-      await pg.loc('#btSeleccionarDialogoPopUp').click({ timeout: 10000 });
+      // Feli (10/12): en Comprobantes de Compra hay 22 «Seleccionar» con el mismo id (uno por ventanita): el que se ve
+      await pg.loc('#btSeleccionarDialogoPopUp:visible').click({ timeout: 10000 });
       await esperar(pg, 15000);
       var fin = Date.now() + 15000, nom = '', cod = '';
       while(Date.now() < fin && !nom){
@@ -3437,7 +3445,7 @@ function cargar_orden_compra(o){
       return { ok: true, numero: numero, pdf: pdf, proveedor: prov || null };
     }catch(e){
       if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste la carga de la orden. Si ya estaba guardada en Albor, la próxima vez la encuentro.' };
-      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      anotar('ERROR: ' + textoDeError(e));
       avisarCompu('La orden no quedó cargada en Albor', motivoDe(e), false);
       return { ok: false, motivo: motivoDe(e) };
     }finally{
@@ -3655,7 +3663,7 @@ function cargar_orden_insumos(o){
       return { ok: true, numero: numero, proveedor: prov || null };
     }catch(e){
       if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste la carga. Si la orden ya estaba guardada en Albor, la próxima vez la encuentro.' };
-      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      anotar('ERROR: ' + textoDeError(e));
       return { ok: false, motivo: motivoDe(e) };
     }finally{
       M.esperando = null;
@@ -3710,19 +3718,32 @@ var JS_COMPRAS_LISTA = String(function(o){
 });
 
 // La factura en Mis Comprobantes AFIP (por CUIT y número): [{id, tipo, pv, nro, neto, iva, total, tipos}] o null.
+/* Feli (10/12): Albor arma la lista de Mis Comprobantes AFIP recién cuando se elige ese tipo de comprobante
+   (POST MisComprobantesAfipPendientesCompras); antes de eso la lista viene vacía, y la extensión decía «no está» sin mirar.
+   Se prepara primero, se trae entera (unas 200) y se busca acá. null = no se pudo mirar. */
 var JS_AFIP = String(function(o){
-  var q = { desdeOP_FF: 'False', ID_Moneda_Origen: 0, jqGridID: 'DetalleGridMisComprobantesAfip', _search: true, page: 1, rows: 50,
-            nd: Date.now(), Nro_Doc_Emisor: o.cuit, Nro_Desde: o.numero };
-  return fetch('/1/Comprobantes_Compra/MisComprobantesAfipPendientesComprasLista?' + new URLSearchParams(q).toString(), { credentials: 'include' })
-    .then(function(r){ return r.ok ? r.json() : null; })
+  var base = '/1/Comprobantes_Compra/MisComprobantesAfipPendientesComprasLista?desdeOP_FF=False&ID_Moneda_Origen=0&jqGridID=DetalleGridMisComprobantesAfip&_search=false&rows=1000&sidx=&sord=asc';
+  var pagina = function(n){
+    return fetch(base + '&page=' + n + '&nd=' + Date.now(), { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function(r){ return r.ok ? r.text() : ''; })
+      .then(function(t){ try{ return JSON.parse(t); }catch(e){ return null; } });
+  };
+  return fetch('/1/Comprobantes_Compra/MisComprobantesAfipPendientesCompras', { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+    .then(function(r){ if(!r.ok) throw new Error('prep'); return r.text(); })
+    .then(function(t){ if(!/DetalleGridMisComprobantesAfip/.test(t)) throw new Error('prep'); return pagina(1); })
     .then(function(j){
       if(!j || !Array.isArray(j.rows)) return null;
-      return j.rows.map(function(r){ return r.cell || r; })
-        .filter(function(r){ return Number(r.Nro_Desde) === o.numero && Number(r.Punto_Venta) === o.pv && String(r.Nro_Doc_Emisor).replace(/\D/g, '') === o.cuit; })
-        .map(function(r){
-          return { id: String(r.ID_Mi_Comprobante_Afip), tipo: String(r.Tipo || ''), neto: r.Importe_Neto_Gravado, iva: r.Iva, total: r.Importe_Total,
-                   tipos: String(r.TiposComprobanteCITI || ''), moneda: String(r.Moneda || ''), cambio: r.Tipo_Cambio };
-        });
+      var filas = j.rows.slice(), total = Number(j.total) || 1, pedidos = [];
+      for(var n = 2; n <= Math.min(total, 10); n++) pedidos.push(pagina(n));
+      return Promise.all(pedidos).then(function(mas){
+        for(var k = 0; k < mas.length; k++){ if(!mas[k] || !Array.isArray(mas[k].rows)) return null; filas = filas.concat(mas[k].rows); }
+        return filas.map(function(r){ return r.cell || r; })
+          .filter(function(r){ return Number(r.Nro_Desde) === o.numero && Number(r.Punto_Venta) === o.pv && String(r.Nro_Doc_Emisor).replace(/\D/g, '') === o.cuit; })
+          .map(function(r){
+            return { id: String(r.ID_Mi_Comprobante_Afip), tipo: String(r.Tipo || ''), neto: r.Importe_Neto_Gravado, iva: r.Iva, total: r.Importe_Total,
+                     tipos: String(r.TiposComprobanteCITI || ''), moneda: String(r.Moneda || ''), cambio: r.Tipo_Cambio };
+          });
+      });
     })
     .catch(function(){ return null; });
 });
@@ -4180,7 +4201,7 @@ function cargar_factura(d){
       return { ok: true, prueba: false, referencia: hallada.ref };
     }catch(e){
       if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste la carga de la factura. En Albor no se guardó nada (salí de la pantalla sin guardar).' };
-      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      anotar('ERROR: ' + textoDeError(e));
       avisarCompu('La factura no quedó cargada en Albor', motivoDe(e), false);
       return { ok: false, motivo: motivoDe(e) };
     }finally{
@@ -4367,7 +4388,7 @@ function corregir_orden_compra(o){
                faltan: faltan.map(function(c){ return c.texto; }) };
     }catch(e){
       if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste el arreglo de la orden. En Albor no se guardó nada (salí de la pantalla sin guardar).' };
-      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      anotar('ERROR: ' + textoDeError(e));
       avisarCompu('La orden no se arregló en Albor', motivoDe(e), false);
       return { ok: false, motivo: motivoDe(e) };
     }finally{
@@ -4411,7 +4432,7 @@ function eliminar_orden_compra(o){
       return { ok: true };
     }catch(e){
       if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste: la orden no se eliminó y la factura no se cargó.' };
-      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      anotar('ERROR: ' + textoDeError(e));
       avisarCompu('La orden no se eliminó en Albor', motivoDe(e), false);
       return { ok: false, motivo: motivoDe(e) };
     }finally{
@@ -4682,7 +4703,7 @@ function cargar_factura_sin_orden(d){
       return { ok: true, prueba: false, referencia: hallada.ref };
     }catch(e){
       if(e instanceof Cancelado) return { ok: false, cancelado: true, motivo: 'Cancelaste la carga de la factura. En Albor no se guardó la factura (salí de la pantalla sin guardar).' };
-      anotar('ERROR: ' + String((e && e.stack) || e).slice(0, 600));
+      anotar('ERROR: ' + textoDeError(e));
       avisarCompu('La factura no quedó cargada en Albor', motivoDe(e), false);
       return { ok: false, motivo: motivoDe(e) };
     }finally{
