@@ -1447,3 +1447,6 @@ html .caja.pn-ficha .pn-cab-t h2{font-size:20px;font-weight:700;text-transform:n
   .pn-dlg .fila-pn{grid-template-columns:1fr}
   .pn-largo{display:none}
 }
+/* Feli (10/12): arrastrar las tarjetas del tablero de Facturas */
+#fc-cols .ct-col.fc-sobre{outline:2px dashed var(--accent,#d08a93);outline-offset:-4px}
+#fc-cols .tarjeta.fc-arrastrando{opacity:.45}

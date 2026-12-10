@@ -1987,7 +1987,7 @@ function pintarFacturasT() {
   } else {
     $('fc-cols').innerHTML = COLS_FC.map(function (k) {
       const l = (d[k] || []).filter(pasaFiltrosFacturas);
-      return '<div class="ct-col"><h3>' + esc(NOMBRE_COL_FC[k]) + ' <span class="n">' + l.length + '</span></h3>' +
+      return '<div class="ct-col" data-fc-col="' + k + '"><h3>' + esc(NOMBRE_COL_FC[k]) + ' <span class="n">' + l.length + '</span></h3>' +
         (k === 'lista' && l.length ? '<button type="button" class="btn2 ct-albor-todas" id="fc-albor-todas">🧾 Cargar en Albor</button>' : '') +
         (l.map(htmlTarjetaFactura).join('') || '<p class="nota ct-vacia">Nada por acá.</p>') + '</div>';
     }).join('');
@@ -2000,6 +2000,38 @@ function pintarFacturasT() {
     const abrirla = function () { abrir('cdoc', { id: el.dataset.doc }); };
     el.addEventListener('click', abrirla);
     el.addEventListener('keydown', function (e) { if (e.key === 'Enter') abrirla(); });
+  });
+  if (!FC.verHist) conectarArrastreFacturas();
+}
+
+/* Feli (10/12): las tarjetas de Facturas se arrastran de una columna a otra (con el mouse). Soltar hace lo mismo que el botón
+   de esa columna: Entrantes, Controlando y Lista para cargar mueven; Aprobación abre «Mandar a aprobar»; Finalizado pregunta
+   si ya está cargada en Albor. */
+const ACCION_AL_SOLTAR = { entrantes: 'entrantes', controlando: 'controlando', aprobacion: 'aprobar-pedir', lista: 'lista', finalizado: 'cargada' };
+function docDeTablero(id) {
+  for (const k of COLS_FC) {
+    const x = ((FC.datos && FC.datos[k]) || []).filter(function (y) { return y.id === id; })[0];
+    if (x) return Object.assign({}, x, { columna: k });
+  }
+  return null;
+}
+function conectarArrastreFacturas() {
+  if (!hayMouse()) return;
+  document.querySelectorAll('#fc-cols .ct-col [data-doc]').forEach(function (el) {
+    el.draggable = true;
+    el.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', el.dataset.doc); e.dataTransfer.effectAllowed = 'move'; el.classList.add('fc-arrastrando'); });
+    el.addEventListener('dragend', function () { el.classList.remove('fc-arrastrando'); document.querySelectorAll('.fc-sobre').forEach(function (c) { c.classList.remove('fc-sobre'); }); });
+  });
+  document.querySelectorAll('#fc-cols [data-fc-col]').forEach(function (col) {
+    col.addEventListener('dragover', function (e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('fc-sobre'); });
+    col.addEventListener('dragleave', function (e) { if (!col.contains(e.relatedTarget)) col.classList.remove('fc-sobre'); });
+    col.addEventListener('drop', function (e) {
+      e.preventDefault();
+      col.classList.remove('fc-sobre');
+      const d = docDeTablero(e.dataTransfer.getData('text/plain')), k = col.dataset.fcCol;
+      if (!d || d.columna === k) return;
+      accionFactura(ACCION_AL_SOLTAR[k], d);
+    });
   });
 }
 
@@ -2076,19 +2108,19 @@ function htmlAccionesFactura(d) {
   const bs = [];
   if (col === 'entrantes') bs.push(b('controlando', 'Mandar a controlar'), b('aprobar-pedir', 'Mandar a aprobar'), b('lista', 'Lista para cargar'));
   else if (col === 'controlando') bs.push(b('aprobar-pedir', 'Mandar a aprobar'), b('lista', 'Lista para cargar'), b('entrantes', 'Volver a Entrantes', 'link-gris'));
-  else if (col === 'aprobacion') bs.push(b('controlando', 'Mandar a controlar'), b('lista', 'Lista para cargar'));
+  else if (col === 'aprobacion') bs.push(b('controlando', 'Mandar a controlar'), b('lista', 'Lista para cargar'), b('entrantes', 'Volver a Entrantes', 'link-gris'));
   else if (col === 'lista') bs.push(b('albor', '🧾 Cargar en Albor', 'btn'), b('albor-prueba', '🧪 Probar en Albor (sin guardar)'), b('cargada', 'Ya la cargué en Albor'),
-                                     b('controlando', 'Mandar a controlar'), b('aprobar-pedir', 'Mandar a aprobar'));
+                                     b('controlando', 'Mandar a controlar'), b('aprobar-pedir', 'Mandar a aprobar'), b('entrantes', 'Volver a Entrantes', 'link-gris'));
   else bs.push(b('entrantes', 'Volver a Entrantes'));
   if (col !== 'finalizado' && col !== 'historial') bs.push(b('compra', '🔗 Adjuntar a una orden de compra'), b('descartar', '🗑️ Descartar', 'link-gris'));
   return h + '<div class="mf-botones fc-acciones">' + bs.join('') + '</div>';
 }
 
-async function accionFactura(que) {
-  const d = CD.d, id = d.id;
+async function accionFactura(que, doc) {
+  const d = doc || CD.d, id = d.id;
   let x;
   if (que === 'lista' && d.imputacion && !d.imputacion.completa) return aviso(d.imputacion.falta, 'bad');     // Paso 6B (Feli, 21/11)
-  if (que === 'albor' || que === 'albor-prueba') { await cargarSinOrdenEnAlbor(id, que === 'albor-prueba'); cargarDoc(); cargarFacturasT(); return; }   // Paso 6E
+  if (que === 'albor' || que === 'albor-prueba') { await cargarSinOrdenEnAlbor(id, que === 'albor-prueba'); if (!doc || CD.id === id) cargarDoc(); cargarFacturasT(); return; }   // Paso 6E
   if (['controlando', 'lista', 'entrantes'].indexOf(que) !== -1) {
     if (que === 'lista' && d.columna === 'aprobacion' && !(await dialogo({ titulo: 'Lista para cargar', texto: 'Todavía espera la aprobación de ' + d.tablero.aprobacion.aprueba + '. ¿La pasás igual?',
         botones: [{ texto: 'Sí, pasarla', clase: 'btn', valor: true }, { texto: 'Volver', valor: null }] }))) return;
@@ -2131,7 +2163,7 @@ async function accionFactura(que) {
   } else if (que === 'compra') return elegirCompraDeFactura(d);
   if (!x) return;
   if (!x.ok) return aviso(x.sinConexion ? '📶 Hace falta señal.' : x.error, 'bad');
-  cargarDoc();
+  if (!doc || CD.id === id) cargarDoc();
   cargarFacturasT();
 }
 
