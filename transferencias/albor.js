@@ -3737,16 +3737,25 @@ var JS_AFIP = String(function(o){
       for(var n = 2; n <= Math.min(total, 10); n++) pedidos.push(pagina(n));
       return Promise.all(pedidos).then(function(mas){
         for(var k = 0; k < mas.length; k++){ if(!mas[k] || !Array.isArray(mas[k].rows)) return null; filas = filas.concat(mas[k].rows); }
-        return filas.map(function(r){ return r.cell || r; })
+        // Feli (10/12): devuelve también cuántos miró, para decirlo en el registro (la búsqueda no abre la pantalla)
+        var todas = filas.map(function(r){ return r.cell || r; });
+        var deEse = todas.filter(function(r){ return String(r.Nro_Doc_Emisor).replace(/\D/g, '') === o.cuit; }).length;
+        return { total: todas.length, delProveedor: deEse, filas: todas
           .filter(function(r){ return Number(r.Nro_Desde) === o.numero && Number(r.Punto_Venta) === o.pv && String(r.Nro_Doc_Emisor).replace(/\D/g, '') === o.cuit; })
           .map(function(r){
             return { id: String(r.ID_Mi_Comprobante_Afip), tipo: String(r.Tipo || ''), neto: r.Importe_Neto_Gravado, iva: r.Iva, total: r.Importe_Total,
                      tipos: String(r.TiposComprobanteCITI || ''), moneda: String(r.Moneda || ''), cambio: r.Tipo_Cambio };
-          });
+          }) };
       });
     })
     .catch(function(){ return null; });
 });
+
+function textoNoEstaAfip(afip){
+  if(!afip) return '[!] No pude mirar Mis Comprobantes AFIP: fijate a mano si está.';
+  return 'Miré los ' + afip.total + ' comprobantes de Mis Comprobantes AFIP (se le piden a Albor, sin abrir la pantalla): ' +
+         (afip.delProveedor ? 'hay ' + afip.delProveedor + ' de este proveedor, pero no este número.' : 'no hay ninguno de este proveedor.');
+}
 
 /* Feli (2/11): una factura en dólares va con «Moneda de origen» Dólares y la cotización que pone Albor (como la orden de
    compra). Desde Mis Comprobantes AFIP, Albor ya la trae: se controla. Devuelve lo que se ve, para el resumen. */
@@ -4104,7 +4113,7 @@ function cargar_factura(d){
       // 2. Mis Comprobantes AFIP
       var afip = null, avisos = (d.avisos || []).slice();
       try{ afip = await pg.evaluar(JS_AFIP, { cuit: d.cuit, numero: d.numero, pv: d.puntoVenta }); }catch(e){ if(e instanceof Cortado) throw e; }
-      var fila = afip && afip[0];
+      var fila = afip && afip.filas[0];
       if(fila){
         var opciones = fila.tipos.split(',').map(function(x){ var p = x.split('|'); return { id: p[0], texto: (p[1] || '').trim() }; }).filter(function(x){ return x.id !== '0'; });
         var tipo = opciones.filter(function(x){ return x.texto.toLowerCase() === ('factura ' + d.letra).toLowerCase(); })[0] || opciones[0];
@@ -4118,8 +4127,7 @@ function cargar_factura(d){
         await pg.loc('#ID_Tercero_Proveedor_codigo').waitFor('attached', 40000);
         await esperar(pg, 40000);
       } else {
-        if(afip === null) charla.decir('[!] No pude mirar Mis Comprobantes AFIP.');
-        else charla.decir('No está en Mis Comprobantes AFIP.');
+        charla.decir(textoNoEstaAfip(afip));
         await cabeceraAMano(pg, d, charla);
       }
       // 3. Sin ítem de concepto
@@ -4497,7 +4505,7 @@ var JS_ITEM_CUENTA = String(function(o){
 var JS_ITEM_CAMPO = String(function(o){
   var dlg = [].slice.call(document.querySelectorAll('.ui-dialog')).filter(function(d){ return d.offsetParent !== null && d.querySelector('#ID_IT_Tipo_Comprobante'); })[0];
   var e = dlg && dlg.querySelector('#' + o.id);
-  if(!e) return false;
+  if(!e || e.offsetParent === null) return false;        // Feli (10/12): en una Factura C no hay neto gravado (está escondido)
   if(window.jQuery && window.jQuery(e).autoNumeric && /formateado-autonum|importe/.test(e.className)){
     try{ window.jQuery(e).autoNumeric('set', o.valor); }catch(x){ e.value = String(o.valor).replace('.', ','); }
   } else e.value = o.valor;
@@ -4545,8 +4553,10 @@ async function renglonSinOrden(pg, it, charla, avisos){
     await esperar(pg, 20000);
   }
   if(it.tipoItem !== '114') await pg.evaluar(JS_ITEM_CAMPO, { id: 'Descripcion', valor: it.descripcion });
-  if(it.neto) await pg.evaluar(JS_ITEM_CAMPO, { id: 'NG', valor: it.neto });
-  if(it.exento) await pg.evaluar(JS_ITEM_CAMPO, { id: 'EX', valor: it.exento });
+  // Feli (10/12): una Factura C (y a veces la B) no tiene «Neto Gravado», solo «Exento»: lo que iba al neto va al exento.
+  var aExento = it.exento || 0;
+  if(it.neto && !(await pg.evaluar(JS_ITEM_CAMPO, { id: 'NG', valor: it.neto }))){ aExento = Math.round((aExento + it.neto) * 100) / 100; it.iva = ''; }
+  if(aExento && !(await pg.evaluar(JS_ITEM_CAMPO, { id: 'EX', valor: aExento }))) avisos.push('No encontré dónde poner el importe de «' + it.nombre + '»: ponelo a mano.');
   if(it.iva) await elegirEnRenglon(pg, 'IVA', it.iva, 'IVA', charla, 8000);
   await pg.esperar(600);
   if(!(await elegirEnRenglon(pg, 'ID_IT_Dimension_3', it.unidad, 'Unidad de negocio', charla, 30000))) avisos.push('Elegí a mano la unidad de negocio de «' + it.nombre + '».');
@@ -4656,7 +4666,7 @@ function cargar_factura_sin_orden(d){
       // La cabecera: desde Mis Comprobantes AFIP si está; si no, a mano
       var afip = null;
       try{ afip = await pg.evaluar(JS_AFIP, { cuit: d.cuit, numero: d.numero, pv: d.puntoVenta }); }catch(e){ if(e instanceof Cortado) throw e; }
-      var fila = afip && afip[0];
+      var fila = afip && afip.filas[0];
       if(fila){
         var opciones = fila.tipos.split(',').map(function(x){ var p = x.split('|'); return { id: p[0], texto: (p[1] || '').trim() }; }).filter(function(x){ return x.id !== '0'; });
         var tipo = opciones.filter(function(x){ return x.texto.toLowerCase() === ('factura ' + d.letra).toLowerCase(); })[0] || opciones[0];
@@ -4669,7 +4679,7 @@ function cargar_factura_sin_orden(d){
         await pg.loc('#ID_Tercero_Proveedor_codigo').waitFor('attached', 40000);
         await esperar(pg, 40000);
       } else {
-        charla.decir(afip === null ? '[!] No pude mirar Mis Comprobantes AFIP.' : 'No está en Mis Comprobantes AFIP.');
+        charla.decir(textoNoEstaAfip(afip));
         await cabeceraAMano(pg, d, charla);
       }
       await sinItemDeConcepto(pg, charla, 15000);
