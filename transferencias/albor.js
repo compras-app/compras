@@ -4307,6 +4307,33 @@ function renglonesDeCambios(filas, cambios){
 }
 
 // Un renglón: el insumo nuevo, con la cantidad y el precio de antes (por si Albor los cambia al elegir el insumo). Lanza si no entró.
+// Un número tecla por tecla y Tab (los campos con formato de Albor no toman lo escrito por JavaScript); controla lo que quedó.
+async function teclearNumero(pg, selector, valor){
+  var texto = String(Math.round(Number(valor) * 10000) / 10000).replace('.', ',');
+  for(var i = 1; i <= 3; i++){
+    var campo = pg.loc(selector);
+    await campo.click();
+    await campo.fill('');
+    await pg.esperar(150);
+    await campo.pressSequentially(texto, 60);
+    await pg.presionar('Tab');
+    await pg.esperar(700);
+    var v = numAlbor(await pg.evaluar(JS_VALOR, selector));
+    if(v != null && Math.abs(v - Number(valor)) < 0.01) return true;
+  }
+  return false;
+}
+
+// Feli (10/12): qué se le cambia a un renglón de la orden (el insumo, el precio sin IVA o los dos).
+function queCambiaOC(c){
+  var q = [];
+  if(c.insumo !== c.insumoViejo) q.push((c.nombreViejo || c.insumoViejo) + ' → ' + c.insumo + ' · ' + c.nombre);
+  if(c.precio != null) q.push('precio ' + plataAlbor(c.precioViejo) + ' → ' + plataAlbor(c.precio) + ' (sin IVA, como la factura)');
+  return q.join(' · ');
+}
+// ¿El renglón de la orden en Albor todavía no tiene el precio nuevo?
+function precioPorArreglar(f, c){ return c.precio != null && Math.abs((numAlbor(f.precio) || 0) - c.precio) > 0.01; }
+
 async function insumoDeRenglon(pg, fila, c, charla){
   await cerrarAnuncios(pg);
   await pg.evaluar(JS_ELEGIR_RENGLON, fila.id);
@@ -4315,17 +4342,21 @@ async function insumoDeRenglon(pg, fila, c, charla){
   await pg.loc('#ID_Insumo_No_Stockeable_codigo').waitFor('visible', 15000);
   await esperar(pg, 8000);
   var antes = await pg.evaluar(JS_CAMPOS, ['Cantidad', 'Precio_Unitario']);
-  var nombre = await codigoConNombre(pg, 'ID_Insumo_No_Stockeable', c.insumo);
-  if(!nombre) throw new Error('Albor no encontró el insumo ' + c.insumo);
-  await pg.esperar(1500);
-  await esperar(pg, 8000);
-  for(var k = 0; k < 2; k++){
-    var ahora = await pg.evaluar(JS_CAMPOS, ['Cantidad', 'Precio_Unitario']);
-    if(antes.Cantidad && ahora.Cantidad !== antes.Cantidad) await escribirCampo(pg, '#Cantidad', antes.Cantidad, { secuencial: false });
-    if(antes.Precio_Unitario && ahora.Precio_Unitario !== antes.Precio_Unitario) await escribirCampo(pg, '#Precio_Unitario', antes.Precio_Unitario, { secuencial: false });
-    if(ahora.Cantidad === antes.Cantidad && ahora.Precio_Unitario === antes.Precio_Unitario) break;
-    await pg.esperar(800);
+  var nombre = c.nombre;
+  if(c.insumo !== c.insumoViejo){                          // otra cuenta: otro insumo (Paso 6F)
+    nombre = await codigoConNombre(pg, 'ID_Insumo_No_Stockeable', c.insumo);
+    if(!nombre) throw new Error('Albor no encontró el insumo ' + c.insumo);
+    await pg.esperar(1500);
+    await esperar(pg, 8000);
   }
+  // Feli (10/12): el precio sin IVA (la orden vieja lo tenía con el IVA adentro). Cantidad y precio se escriben tecla por tecla
+  // y se controlan como número (probado en el Albor real: «995475,11» queda «995.475,1100»).
+  var cantQuiero = numAlbor(antes.Cantidad), precioQuiero = c.precio != null ? Number(c.precio) : numAlbor(antes.Precio_Unitario);
+  var ahora = await pg.evaluar(JS_CAMPOS, ['Cantidad', 'Precio_Unitario']);
+  if(cantQuiero != null && Math.abs((numAlbor(ahora.Cantidad) || 0) - cantQuiero) > 0.0001 && !(await teclearNumero(pg, '#Cantidad', cantQuiero)))
+    throw new Error('no pude dejar la cantidad en ' + antes.Cantidad);
+  if(precioQuiero != null && Math.abs((numAlbor(ahora.Precio_Unitario) || 0) - precioQuiero) > 0.009 && !(await teclearNumero(pg, '#Precio_Unitario', precioQuiero)))
+    throw new Error('no pude poner el precio ' + plataAlbor(precioQuiero));
   await pg.loc('#btAceptar_dialog').click({ timeout: 15000 });
   var fin = Date.now() + 20000;
   while(await pg.evaluar(JS_ITEM_OC_ABIERTO)){
@@ -4348,7 +4379,7 @@ function corregir_orden_compra(o){
     var charla = new Charla(function(t){ anotar(t); avisar(t); }, preguntar, function(){ return M.cancelar; });
     try{
       var a = await alborConSesion(), pg = a.pg;
-      charla.decir('La orden ' + o.numero + ' tiene ' + o.cambios.length + ' renglón(es) con otra cuenta: la arreglo antes de la factura.');
+      charla.decir('La orden ' + o.numero + ' tiene ' + o.cambios.length + ' renglón(es) para arreglar (otra cuenta o el precio con IVA): la arreglo antes de la factura.');
       var b = await ordenParaArreglar(pg, o, charla);
       await pg.ir(C.BASE + URL_ORDENES + '/Edit/' + encodeURIComponent(b.id));
       await pg.loc('#btEdit_DetalleGrid').waitFor('visible', 40000);
@@ -4360,8 +4391,8 @@ function corregir_orden_compra(o){
         var c = o.cambios[i], f = destino[i];
         charla.revisar();
         if(!f){ avisos.push('No encontré en la orden el renglón «' + c.texto + '»: cambiale el insumo a mano a ' + c.insumo + ' · ' + c.nombre + '.'); continue; }
-        if(limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0){ hechos.push(c.texto + ': ya tenía ' + c.nombre); continue; }
-        charla.decir('Renglón «' + c.texto + '»: ' + (c.nombreViejo || c.insumoViejo) + ' → ' + c.insumo + ' · ' + c.nombre);
+        if(limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0 && !precioPorArreglar(f, c)){ hechos.push(c.texto + ': ya tenía ' + c.nombre + (c.precio != null ? ' y el precio sin IVA' : '')); continue; }
+        charla.decir('Renglón «' + c.texto + '»: ' + queCambiaOC(c));
         var ok = false;
         for(var intento = 1; intento <= 2 && !ok; intento++){
           try{ await insumoDeRenglon(pg, f, c, charla); ok = true; }
@@ -4372,10 +4403,10 @@ function corregir_orden_compra(o){
             await cerrarPopups(pg);
           }
         }
-        if(ok) hechos.push(c.texto + ': ' + (c.nombreViejo || c.insumoViejo) + ' → ' + c.nombre);
-        else avisos.push('No pude cambiar «' + c.texto + '»: ponele a mano el insumo ' + c.insumo + ' · ' + c.nombre + '.');
+        if(ok) hechos.push(c.texto + ': ' + queCambiaOC(c));
+        else avisos.push('No pude cambiar «' + c.texto + '»: ' + queCambiaOC(c) + '. Hacelo a mano.');
       }
-      var resumen = 'Revisá la orden ' + o.numero + ' en Albor antes de guardarla. Cambié el insumo (la cuenta) de:\n• ' + (hechos.join('\n• ') || 'ningún renglón') +
+      var resumen = 'Revisá la orden ' + o.numero + ' en Albor antes de guardarla. Cambié:\n• ' + (hechos.join('\n• ') || 'ningún renglón') +
                     (avisos.length ? '\n\n⚠️ ' + avisos.join('\n⚠️ ') : '');
       if(o.prueba){
         await charla.pausa(resumen + '\n\n🧪 Es una prueba: NO la guardo. Tocá el botón y sigo con la factura (con la orden como estaba).', 'Seguir sin guardar');
@@ -4399,9 +4430,9 @@ function corregir_orden_compra(o){
       await pg.loc('#btEdit_DetalleGrid').waitFor('visible', 40000);
       await esperar(pg, 40000);
       var despues = (await pg.evaluar(JS_RENGLONES_OC)) || [];
-      var faltan = o.cambios.filter(function(c){ return !despues.some(function(f){ return limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0 && limpioOC(f.obs) === limpioOC(c.texto); }); });
-      if(faltan.length === o.cambios.length) throw new Error('La orden ' + o.numero + ' sigue con las cuentas de antes en Albor: arreglala a mano y cargá la factura de nuevo.');
-      charla.decir('Orden guardada con las cuentas nuevas.' + (faltan.length ? ' [!] Quedaron sin cambiar: ' + faltan.map(function(c){ return c.texto; }).join(', ') : ''));
+      var faltan = o.cambios.filter(function(c){ return !despues.some(function(f){ return limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0 && limpioOC(f.obs) === limpioOC(c.texto) && !precioPorArreglar(f, c); }); });
+      if(faltan.length === o.cambios.length) throw new Error('La orden ' + o.numero + ' sigue como antes en Albor: arreglala a mano y cargá la factura de nuevo.');
+      charla.decir('Orden guardada con los cambios.' + (faltan.length ? ' [!] Quedaron sin cambiar: ' + faltan.map(function(c){ return c.texto; }).join(', ') : ''));
       await pg.ir(C.BASE + URL_ORDENES);
       await esperar(pg, 40000);
       var pdf = await pdfDeOrden(pg, b, charla);
