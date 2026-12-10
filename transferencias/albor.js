@@ -4515,6 +4515,31 @@ var JS_ITEM_CAMPO = String(function(o){
 });
 
 /* Elige una opción en la ventanita esperando que Albor la cargue (los bienes llegan después del tipo; los centros, de la unidad). */
+/* Un importe del renglón (NG o EX), tecla por tecla y Tab, como una persona: Albor calcula solo el Importe.
+   false = ese campo no está en la ventanita (una Factura C no tiene Neto Gravado). */
+var JS_IMPORTE_RENGLON = String(function(id){
+  var dlg = [].slice.call(document.querySelectorAll('.ui-dialog')).filter(function(d){ return d.offsetParent !== null && d.querySelector('#ID_IT_Tipo_Comprobante'); })[0];
+  var e = dlg && dlg.querySelector('#' + id), imp = dlg && [].slice.call(dlg.querySelectorAll('#Importe')).filter(function(x){ return x.offsetParent !== null; })[0];
+  return { hay: !!(e && e.offsetParent !== null), valor: e ? e.value : '', importe: imp ? imp.value : '' };
+});
+async function importeEnRenglon(pg, id, valor){
+  var r = await pg.evaluar(JS_IMPORTE_RENGLON, id);
+  if(!r || !r.hay) return false;
+  var texto = String(Math.round(Number(valor) * 100) / 100).replace('.', ',');
+  for(var intento = 1; intento <= 3; intento++){
+    var campo = pg.loc('#' + id + ':visible');
+    await campo.click();
+    await campo.fill('');
+    await pg.esperar(150);
+    await campo.pressSequentially(texto, 60);
+    await pg.presionar('Tab');
+    await pg.esperar(700);
+    r = await pg.evaluar(JS_IMPORTE_RENGLON, id);
+    if(r && Math.abs((numAlbor(r.valor) || 0) - Number(valor)) < 0.01) return true;
+  }
+  return true;          // el campo está; si no tomó el número, lo dice la grilla después (la pausa «no quedó en la grilla»)
+}
+
 // El nombre de cada tipo de ítem (el número cambia con la letra de la factura: ver JS_ITEM_ELEGIR).
 var NOMBRE_TIPO_ITEM = { '31': '^concepto$', '135': '^gastos? (de )?bien(es)? de uso$', '114': '^bien(es)? de uso$' };
 async function elegirEnRenglon(pg, id, valor, etiqueta, charla, limite){
@@ -4554,9 +4579,10 @@ async function renglonSinOrden(pg, it, charla, avisos){
   }
   if(it.tipoItem !== '114') await pg.evaluar(JS_ITEM_CAMPO, { id: 'Descripcion', valor: it.descripcion });
   // Feli (10/12): una Factura C (y a veces la B) no tiene «Neto Gravado», solo «Exento»: lo que iba al neto va al exento.
+  // Y los importes se escriben tecla por tecla: escritos por JavaScript, Albor los dejaba vacíos (probado en el real).
   var aExento = it.exento || 0;
-  if(it.neto && !(await pg.evaluar(JS_ITEM_CAMPO, { id: 'NG', valor: it.neto }))){ aExento = Math.round((aExento + it.neto) * 100) / 100; it.iva = ''; }
-  if(aExento && !(await pg.evaluar(JS_ITEM_CAMPO, { id: 'EX', valor: aExento }))) avisos.push('No encontré dónde poner el importe de «' + it.nombre + '»: ponelo a mano.');
+  if(it.neto && !(await importeEnRenglon(pg, 'NG', it.neto))){ aExento = Math.round((aExento + it.neto) * 100) / 100; it.iva = ''; }
+  if(aExento && !(await importeEnRenglon(pg, 'EX', aExento))) avisos.push('No pude poner el importe de «' + it.nombre + '» (' + plataAlbor(aExento) + '): ponelo a mano.');
   if(it.iva) await elegirEnRenglon(pg, 'IVA', it.iva, 'IVA', charla, 8000);
   await pg.esperar(600);
   if(!(await elegirEnRenglon(pg, 'ID_IT_Dimension_3', it.unidad, 'Unidad de negocio', charla, 30000))) avisos.push('Elegí a mano la unidad de negocio de «' + it.nombre + '».');
