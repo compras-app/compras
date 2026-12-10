@@ -305,6 +305,7 @@
         <button type="button" class="ad-op" data-ir="ajustes"><span class="ic" aria-hidden="true">⚙️</span><b>Ajustes</b><small>Sitios y aviso de la Tanda verde</small></button>
         <button type="button" class="ad-op" data-ir="masivo"><span class="ic" aria-hidden="true">📦</span><b>Pedido masivo</b><small>Un pedido o un servicio con título, descripción y PDF, para compartir con quien elijas</small></button>
         <button type="button" class="ad-op" data-ir="padron"><span class="ic" aria-hidden="true">🗂️</span><b>Padrón</b><small>Los productos, sus variantes, cuándo se pidieron y a quién se cotizó</small></button>
+        <button type="button" class="ad-op" data-ir="panoles"><span class="ic" aria-hidden="true">🧰</span><b>Pañoles</b><small>Las herramientas y máquinas de cada granja, con sus reparaciones y gastos</small></button>
         <button type="button" class="ad-op" data-ir="reportes"><span class="ic" aria-hidden="true">📊</span><b>Reportes</b><small>Cómo anda el proceso, la plata, los proveedores y el padrón</small></button>
         <!-- Fase 6, Paso 1: solo los de "Ven lo de la Fase 6" (cuentas.js) -->
         <button type="button" class="ad-op" data-ir="cuentas" data-f6 hidden><span class="ic" aria-hidden="true">📒</span><b>Cuentas contables</b><small>Las cuentas de las órdenes de compra, sus centros de costos y quién ve cada una</small></button>
@@ -487,6 +488,25 @@
       <p class="nota ad-estado" id="cx-estado" role="status" aria-live="polite"></p>
       <div id="cx-cuerpo"></div>
       <input type="file" id="cx-factura" accept="application/pdf,.pdf" hidden>
+    </section>
+
+    <!-- Pañoles (Feli, 10/12): las herramientas de cada granja y su ficha (panoles.js) -->
+    <section id="s-panoles" hidden>
+      <div class="pn-panoles" id="pn-panoles"></div>
+      <div class="ad-barra">
+        <input type="search" id="pn-q" placeholder="Buscar herramienta…" aria-label="Buscar herramienta" autocomplete="off">
+        <button type="button" class="btn ad-nuevo" id="pn-nuevo">＋ Agregar<span class="pn-largo"> herramienta</span></button>
+      </div>
+      <div class="filtros ad-filtros">
+        <label class="filtro"><span>Estado</span><select id="pn-estado"><option value="">Todas</option></select></label>
+        <span class="nota pn-resumen" id="pn-resumen"></span>
+      </div>
+      <p class="nota ad-estado" id="pn-msj" role="status" aria-live="polite"></p>
+      <div class="ad-lista" id="pn-lista"></div>
+    </section>
+
+    <section id="s-herramienta" hidden>
+      <div id="hr-ficha"></div>
     </section>
 
     <!-- Fase 6, Paso 1: cuentas contables y bienes de uso (cuentas.js) -->
@@ -835,6 +855,7 @@
 <script src="js/buscar.js"></script>
 <script src="js/admin.js"></script>
 <script src="js/cuentas.js"></script>
+<script src="js/panoles.js"></script>
 <script src="js/reportes.js"></script>
 <script src="js/contabilidad.js"></script>
 <script src="transferencias/albor.js"></script>
