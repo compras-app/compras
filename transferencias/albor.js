@@ -3811,10 +3811,18 @@ async function cabeceraAMano(pg, d, charla){
     if(vuelta >= 3) throw new Error('No se eligió el tipo de comprobante.');
   }
   await esperar(pg, 20000);
+  // Feli (10/12): la fecha se escribía dos veces siempre. Ahora una, y otra solo si Albor la cambió (al poner la
+  // fecha, Albor a veces vuelve a poner la de hoy en la contable).
   for(var i = 0; i < 2; i++){
-    for(var id of ['#Fecha', '#Fecha_Contable']){
-      try{ await escribirCampo(pg, id, d.fecha, { delay: 60 }); await pg.presionar('Tab'); await esperar(pg, 10000); }
-      catch(e){ if(e instanceof Cortado) throw e; charla.decir('[!] No pude poner ' + id.slice(1) + ': ponela a mano (' + d.fecha + ').'); }
+    var faltan = ['Fecha', 'Fecha_Contable'];
+    if(i){
+      var hay = (await pg.evaluar(JS_CAMPOS, faltan)) || {};
+      faltan = faltan.filter(function(id){ var v = hay[id]; return String((v && (v.valor || v)) || '').trim() !== d.fecha; });
+      if(!faltan.length) break;
+    }
+    for(var id of faltan){
+      try{ await escribirCampo(pg, '#' + id, d.fecha, { delay: 60 }); await pg.presionar('Tab'); await esperar(pg, 10000); }
+      catch(e){ if(e instanceof Cortado) throw e; charla.decir('[!] No pude poner ' + id + ': ponela a mano (' + d.fecha + ').'); }
     }
   }
   try{ await escribirCampo(pg, '#Numero_Comprobante', d.numeroAlbor, { delay: 60 }); await pg.presionar('Tab'); await esperar(pg, 10000); }
@@ -4458,11 +4466,18 @@ var JS_ITEM_ELEGIR = String(function(o){
   if(!s) return { abierta: true, falta: true };
   var ops = [].slice.call(s.options || []).map(function(x){ return x.value; });
   var cargando = [].slice.call(s.options || []).some(function(x){ return /cargando/i.test(x.text); });
+  // Feli (10/12): el número de cada tipo de ítem cambia con la letra de la factura (Concepto: 31 en la A, 37 en la C,
+  // 43 en la B): si el número no está, se busca la opción por su nombre.
+  if(o.texto && ops.indexOf(String(o.valor)) < 0){
+    var rx = new RegExp(o.texto, 'i');
+    var op = [].slice.call(s.options || []).filter(function(x){ return x.value && rx.test(String(x.text || '').trim()); })[0];
+    if(op) o.valor = op.value;
+  }
   if(o.valor != null && o.valor !== '' && ops.indexOf(String(o.valor)) >= 0 && s.value !== String(o.valor)){
     if(window.jQuery) window.jQuery(s).val(String(o.valor)).trigger('change');
     else { s.value = String(o.valor); s.dispatchEvent(new Event('change', { bubbles: true })); }
   }
-  return { abierta: true, hay: ops.indexOf(String(o.valor)) >= 0, valor: s.value, opciones: ops.length, cargando: cargando,
+  return { abierta: true, hay: ops.indexOf(String(o.valor)) >= 0, valor: s.value, buscado: String(o.valor), opciones: ops.length, cargando: cargando,
            texto: s.selectedIndex >= 0 ? (s.options[s.selectedIndex] || {}).text : '' };
 });
 // La cuenta contable del renglón: el código y Tab (como una persona); devuelve el nombre que puso Albor.
@@ -4492,12 +4507,15 @@ var JS_ITEM_CAMPO = String(function(o){
 });
 
 /* Elige una opción en la ventanita esperando que Albor la cargue (los bienes llegan después del tipo; los centros, de la unidad). */
+// El nombre de cada tipo de ítem (el número cambia con la letra de la factura: ver JS_ITEM_ELEGIR).
+var NOMBRE_TIPO_ITEM = { '31': '^concepto$', '135': '^gastos? (de )?bien(es)? de uso$', '114': '^bien(es)? de uso$' };
 async function elegirEnRenglon(pg, id, valor, etiqueta, charla, limite){
   if(valor == null || valor === '') return false;
+  var texto = id === 'ID_IT_Tipo_Comprobante' ? NOMBRE_TIPO_ITEM[String(valor)] : null;
   var fin = Date.now() + (limite || 25000), r = null;
   while(Date.now() < fin){
-    r = await pg.evaluar(JS_ITEM_ELEGIR, { id: id, valor: valor });
-    if(r && r.abierta && r.valor === String(valor)) { await esperar(pg, 15000); return true; }
+    r = await pg.evaluar(JS_ITEM_ELEGIR, { id: id, valor: valor, texto: texto });
+    if(r && r.abierta && r.valor && r.valor === r.buscado) { await esperar(pg, 15000); return true; }
     await pg.esperar(500);
   }
   charla.decir('   [!] ' + etiqueta + ': no pude elegir ' + valor + (r && r.opciones ? ' (Albor tiene ' + r.opciones + ' opciones)' : '') + '. Elegilo a mano.');
