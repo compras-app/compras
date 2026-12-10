@@ -3922,16 +3922,17 @@ var JS_TOTALES_COMPRA = String(function(){
    id y, al abrirla, el centro de costos dice "Cargando…"). o.iva: elige ese IVA; o.aceptar: toca su Aceptar (si ya cargó). */
 var JS_RENGLON_ABIERTO = String(function(o){
   o = o || {};
-  var dlg = [].slice.call(document.querySelectorAll('.ui-dialog')).filter(function(d){ return d.offsetParent !== null && d.querySelector('select#IVA'); })[0];
+  // Feli (10/12): la ventanita del renglón de una Factura C no tiene IVA: se la reconoce también por el tipo de ítem
+  var dlg = [].slice.call(document.querySelectorAll('.ui-dialog')).filter(function(d){ return d.offsetParent !== null && (d.querySelector('select#IVA') || d.querySelector('#ID_IT_Tipo_Comprobante')); })[0];
   if(!dlg) return { abierta: false };
   var sel = dlg.querySelector('select#IVA'), centro = dlg.querySelector('#ID_IT_Dimension_2');
   var txtCentro = centro ? (centro.value + ' ' + (centro.selectedIndex >= 0 ? centro.options[centro.selectedIndex].text : '')) : '';
   var cargando = /cargando/i.test(txtCentro);
-  if(o.iva && sel.value !== o.iva){
+  if(o.iva && sel && sel.value !== o.iva){
     var $ = window.jQuery;
     if($) $(sel).val(o.iva).trigger('change'); else { sel.value = o.iva; sel.dispatchEvent(new Event('change', { bubbles: true })); }
   }
-  var r = { abierta: true, iva: sel.value, cargando: cargando, desc: String((dlg.querySelector('#Descripcion') || {}).value || '').trim() };
+  var r = { abierta: true, iva: sel ? sel.value : '', cargando: cargando, desc: String((dlg.querySelector('#Descripcion') || {}).value || '').trim() };
   if(o.aceptar && !cargando){
     var b = dlg.querySelector('#btAceptar_dialog') || [].slice.call(dlg.querySelectorAll('button')).filter(function(x){ return /^\s*aceptar\s*$/i.test(x.textContent); })[0];
     if(b){ b.click(); r.toco = true; }
