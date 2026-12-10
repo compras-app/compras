@@ -3751,6 +3751,9 @@ var JS_AFIP = String(function(o){
     .catch(function(){ return null; });
 });
 
+// Feli (10/12): el registro dice con qué versión de la app corre la carga (si dice una vieja, hay que recargar la página).
+function versionDeLaApp(){ try{ return typeof VERSION_APP !== 'undefined' ? VERSION_APP : '?'; }catch(e){ return '?'; } }
+
 function textoNoEstaAfip(afip){
   if(!afip) return '[!] No pude mirar Mis Comprobantes AFIP: fijate a mano si está.';
   return 'Miré los ' + afip.total + ' comprobantes de Mis Comprobantes AFIP (se le piden a Albor, sin abrir la pantalla): ' +
@@ -4102,6 +4105,7 @@ function cargar_factura(d){
       await esperar(pg, 40000);
       await cerrarAnuncios(pg);
       charla.decir('Factura ' + d.letra + ' ' + d.numeroAlbor + ' · ' + (d.emisor || d.proveedor.nombre) + ' · orden ' + d.orden.numero);
+      charla.decir('(versión de la app: ' + versionDeLaApp() + ')');
       // 1. ¿Ya está?
       var ya = await facturaYaEnAlbor(pg, d);
       if(ya && ya.id){
@@ -4682,6 +4686,7 @@ function cargar_factura_sin_orden(d){
       await esperar(pg, 40000);
       await cerrarAnuncios(pg);
       charla.decir('Factura ' + d.letra + ' ' + d.numeroAlbor + ' · ' + (d.emisor || d.proveedor.nombre) + ' · sin orden de compra');
+      charla.decir('(versión de la app: ' + versionDeLaApp() + ')');
       var ya = await facturaYaEnAlbor(pg, d);
       if(ya && ya.id){
         charla.decir('Ya está cargada en Albor: ' + ya.ref + '.');
