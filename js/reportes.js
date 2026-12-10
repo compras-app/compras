@@ -424,30 +424,35 @@ function tablaCuentaMes(pc) {
   })));
   return t;
 }
+/* Feli (10/12): precio unitario al principio y, por granja, solo la cantidad egresada; al final la cantidad total y el
+   importe en pesos (la única columna que se suma abajo). Una foto vieja sin `cantidades` muestra "—". */
 function abrirCuentaMes(k) {
   const pc = (RP.datos.egresos && RP.datos.egresos.r.porCuenta) || {};
   const d = pc.detalle && pc.detalle[k];
   if (!d) return;
   const x = k.split('|'), cta = x[0], mes = x[1], gs = d.granjas || [];
   const pesos = function (v) { return v === null || v === undefined ? '' : plataRp(v); };
-  const tot = {};
-  d.productos.forEach(function (p) { gs.forEach(function (g) { tot[g] = (tot[g] || 0) + (Number(p.granjas[g]) || 0); }); });
+  const cant = function (v) { return v === null || v === undefined ? '' : nro(Number(v), 2).replace(/,00$/, ''); };
+  const sinPrecio = function (p) { return p.precio === null || p.precio === undefined; };
   const total = d.productos.reduce(function (a, p) { return a + (Number(p.total) || 0); }, 0);
   const cont = document.createElement('div');
   cont.className = 've-tabla rp-det-cm';
-  cont.innerHTML = '<table><thead><tr><th>Producto</th><th>Precio unitario</th>' + gs.map(function (g) { return '<th>' + esc(g) + '</th>'; }).join('') +
-    '<th>Total</th></tr></thead><tbody>' +
+  cont.innerHTML = '<table><thead><tr><th>Producto</th><th class="n">Precio unitario</th>' +
+    gs.map(function (g) { return '<th class="n">' + esc(g) + '</th>'; }).join('') +
+    '<th class="n">Cantidad total</th><th class="n">Importe</th></tr></thead><tbody>' +
     d.productos.map(function (p) {
-      return '<tr><td>' + esc(p.insumo) + '</td><td>' + (p.precio === null || p.precio === undefined ? 'sin precio' : '$ ' + nro(p.precio, 2)) + '</td>' +
-        gs.map(function (g) { return '<td>' + (p.granjas[g] === undefined ? '' : p.precio === null || p.precio === undefined ? '—' : pesos(p.granjas[g])) + '</td>'; }).join('') +
-        '<td><b>' + (p.precio === null || p.precio === undefined ? '—' : pesos(p.total)) + '</b></td></tr>';
+      const cs = p.cantidades || {};
+      return '<tr><td>' + esc(p.insumo) + '</td><td class="n">' + (sinPrecio(p) ? 'sin precio' : '$ ' + nro(p.precio, 2)) + '</td>' +
+        gs.map(function (g) { return '<td class="n">' + (p.granjas[g] === undefined ? '' : p.cantidades ? cant(cs[g]) : '—') + '</td>'; }).join('') +
+        '<td class="n">' + (p.cantidades ? cant(p.cantidad) : '—') + '</td>' +
+        '<td class="n"><b>' + (sinPrecio(p) ? '—' : pesos(p.total)) + '</b></td></tr>';
     }).join('') +
-    '<tr class="rp-tot"><td>Total</td><td></td>' + gs.map(function (g) { return '<td>' + pesos(tot[g]) + '</td>'; }).join('') + '<td><b>' + pesos(total) + '</b></td></tr>' +
+    '<tr class="rp-tot"><td>Total</td><td></td>' + gs.map(function () { return '<td></td>'; }).join('') + '<td></td><td class="n"><b>' + pesos(total) + '</b></td></tr>' +
     '</tbody></table>';
   const panel = $('dialogo').querySelector('.panel');
-  panel.classList.add('rp-ancho');
+  panel.classList.add('rp-ancho', 'rp-muy-ancho');
   dialogo({ titulo: cta + ' · ' + nombreMes(mes), cuerpo: cont, botones: [{ texto: 'Cerrar', valor: null }] })
-    .then(function () { panel.classList.remove('rp-ancho'); });
+    .then(function () { panel.classList.remove('rp-ancho', 'rp-muy-ancho'); });
 }
 
 /* Consumo mensual (antes Stock; Feli, 13/10 y 16/10): lo egresado en el último mes exacto contra la existencia de Albor,

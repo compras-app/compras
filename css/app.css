@@ -1394,5 +1394,9 @@ body[data-pantalla="cfac"] .contenido{max-width:none}
 .ve-tabla td.rp-celda:hover{background:rgba(255,255,255,.07)}
 .ve-tabla td.rp-tot,.ve-tabla tr.rp-tot td{font-weight:700}
 .panel.chico.rp-ancho{max-width:min(1000px,96vw);margin-top:5vh}
+/* Feli (10/12): el detalle de Egresos por cuenta y mes, más grande para no correrlo de costado */
+.panel.chico.rp-muy-ancho{max-width:min(1600px,98vw);width:98vw;margin-top:3vh}
+.rp-det-cm{max-height:72vh;overflow:auto}
+.rp-det-cm td:first-child{white-space:normal;min-width:180px}
 .rp-det-cm{max-height:65vh;overflow:auto}
 .rp-det-cm td:first-child{white-space:normal;min-width:180px}
