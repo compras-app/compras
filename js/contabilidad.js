@@ -1363,7 +1363,9 @@ function htmlPegadoDoc(d) {
   if (c.estado === 'no coincide') {
     return '<div class="md-peg"><b>⛔ Dice la orden' + (c.orden ? ' ' + esc(c.orden) : '') + ', pero no coincide con esa compra</b> (' + esc(c.titulo || c.id) + '):' +
       (c.motivos || []).map(function (x) { return '<br><span class="mf-aviso">• ' + esc(x) + '</span>'; }).join('') +
-      '<div class="mf-botones"><button type="button" class="btn2" data-peg="elegir" data-adj="' + esc(d.id) + '" data-w="' + esc(c.id) + '">Es de esa compra igual</button></div></div>';
+      '<div class="mf-botones"><button type="button" class="btn2" data-peg="elegir" data-adj="' + esc(d.id) + '" data-w="' + esc(c.id) + '">Es de esa compra igual</button>' +
+      // Feli (21/12): si no es de esa compra, el cartel se va (la factura sigue en Facturas, sin compra)
+      '<button type="button" class="link-gris" data-peg="ninguna" data-adj="' + esc(d.id) + '">No es de esa compra</button></div></div>';
   }
   if (c.estado === 'propuesta') {
     return '<div class="md-peg"><b>❓ ¿Es de alguna de estas compras?</b>' + (c.nota ? ' <span class="nota">' + esc(c.nota) + '</span>' : '') +
@@ -1482,7 +1484,7 @@ async function accionPegado(b, despues) {
   aviso(que === 'ninguna' ? 'Guardando…' : '🔗 Adjuntando… (la compara con la compra)');
   const r = que === 'ninguna' ? await api('elegirCompraMail', id, '') : await apiLenta('elegirCompraMail', id, b.dataset.w);
   if (!r.ok) { b.disabled = false; return aviso(r.sinConexion ? '📶 Hace falta señal.' : r.error, 'bad'); }
-  aviso(que === 'ninguna' ? 'Listo: queda en Facturas.' : 'Listo: la factura quedó en su compra (tablero de Pedidos).');
+  aviso(que === 'ninguna' ? 'Listo: queda en Facturas, sin compra.' : 'Listo: la factura quedó en su compra (tablero de Pedidos).');
   if (que !== 'ninguna') return abrir('ctarjeta', { id: b.dataset.w });
   if (despues) despues();
 }
