@@ -414,21 +414,20 @@ function pintarTarjetaContable() {
     const t = r.tarjeta, c = r.compra, f = r.lectura && r.lectura.datos;
     $('b-titulo').textContent = 'Compra';
     const fnum = f && f.numero ? 'Factura ' + (f.letra ? f.letra + ' ' : '') + f.numero : t.factura ? t.factura.numero ? 'Factura ' + t.factura.numero : t.factura.nombre : 'Sin factura';
+    // Feli (21/12): arriba lo comprado al lado de lo facturado, después la factura (con el formato de la tarjeta de Facturas),
+    // las notas y, al final, quién pidió, quién compró y la orden de compra en chiquito (sin el recuadro de la orden).
     h += '<h2 class="cx-titulo">' + esc([t.proveedor || (t.entero ? '' : 'Sin proveedor'), t.cuit ? 'CUIT ' + t.cuit : '', fnum].filter(Boolean).join(' · ')) + '</h2>' +
       '<p class="nota">' + esc(t.titulo) + (t.prueba ? ' · 🧪 compra de un pedido de prueba' : '') + '</p>' +
-      htmlOrdenPedidoCt(t, r.orden) +
+      (t.entero ? '<div class="caja"><h3>Productos ' + botonEditarCuentas() + '</h3><p class="nota">Este pedido pasó entero a Entregas, sin una compra hecha en la app: no tiene proveedor ni precios.</p>' + htmlProductosCt(r.productos) + '</div>'
+                : htmlComparadoCt(r.comparado, r.orden, t)) +
+      '<div class="caja cx-fac-caja">' + htmlFacturaCt(t, r.lectura) + '</div>' +
+      htmlNotasCt(r.comentarios, t.id) +
       '<div class="caja cx-imput">' + r.pedidos.map(function (p) {
         return (p.cuenta && p.cuenta.tipo === 'bien' ? htmlCuentaCt(p.cuenta.texto) : '') + '<p class="nota cx-pidio">Pidió <b>' + esc(p.solicitante || '—') + '</b> · ' + esc(p.sitio || '—') + (r.pedidos.length > 1 ? ' · ' + esc(p.titulo || p.ref) : '') + '</p>';
       }).join('') +
         '<p class="nota">' + esc(t.recibido ? 'Recibido' + (t.retiro ? ' · retiró ' + t.retiro + (t.fechaRetiro ? ', ' + fechaCt(t.fechaRetiro) : '') : '') : '⏳ Todavía no llegó (' + t.columna + ')') +
-        (c && c.quien ? ' · compró ' + esc(c.quien) + (c.fecha ? ' el ' + esc(fechaCt(c.fecha)) : '') : '') + '</p></div>' +
-      htmlNotasCt(r.comentarios, t.id) +
-      (t.entero ? '<div class="caja"><h3>Productos ' + botonEditarCuentas() + '</h3><p class="nota">Este pedido pasó entero a Entregas, sin una compra hecha en la app: no tiene proveedor ni precios.</p>' + htmlProductosCt(r.productos) + '</div>'
-                : htmlComparadoCt(r.comparado, r.orden, t)) +
-      '<div class="caja"><h3>Factura</h3>' + htmlFacturaCt(t, r.lectura) +
-      // Feli (30/10): cargarla en Albor; en Compradas, "anticipadamente". Con la orden pendiente no se puede (Feli, 16/11)
-      '<div class="ad-acciones"><button type="button" class="btn2" id="cx-fac-albor">' +
-        (t.recibido ? 'Cargar la factura en Albor' : 'Cargar en Albor anticipadamente') + '</button></div></div>';
+        (c && c.quien ? ' · compró ' + esc(c.quien) + (c.fecha ? ' el ' + esc(fechaCt(c.fecha)) : '') : '') + '</p>' +
+        htmlOrdenChicaCt(t, r.orden) + '</div>';
   }
   $('cx-cuerpo').innerHTML = h;
   $('cx-cuerpo').querySelectorAll('[data-ver]').forEach(function (b) { b.addEventListener('click', function () { verArchivo(b.dataset.ver); }); });
@@ -461,13 +460,11 @@ function pintarTarjetaContable() {
   if ($('cx-fac-albor')) $('cx-fac-albor').addEventListener('click', function () { cargarFacturaEnAlbor(r); });
 }
 
-/** La orden de compra y si la factura coincide (Feli, 16/11). Pendiente: en rojo y no se carga; sin orden: tranquilo. */
-function htmlOrdenPedidoCt(t, o) {
-  const est = t.factura ? { ok: '✅ La factura coincide', aviso: '⚠️ La factura tiene cosas para revisar', grave: '⛔ La factura no coincide', sinLeer: 'La factura todavía no se leyó' }[t.factura.estado] : 'Todavía no tiene factura';
-  if (o && o.numero) return '<div class="caja cx-oc"><h3>📄 Orden de compra N° ' + esc(o.numero) + '</h3><p class="cx-coincide ' + esc(t.factura ? t.factura.estado : '') + '">' + esc(est) + '</p></div>';
-  if (t.motivo === 'Orden de compra pendiente')
-    return '<div class="caja cx-sinorden"><b>⚠️ Orden de compra pendiente</b><small>Todavía no tiene su número en Albor: la factura no se puede cargar hasta que esté.</small></div>';
-  return '<div class="caja cx-sinoc"><b>Sin orden de compra</b>' + (t.motivo ? '<small>' + esc(t.motivo) + '</small>' : '') + '</div>';
+/** Feli (21/12): la orden de compra en chiquito, al final de la tarjeta (pendiente: en rojo, la factura no se carga hasta que esté). */
+function htmlOrdenChicaCt(t, o) {
+  if (o && o.numero) return '<p class="nota cx-oc-chica">📄 Orden de compra N° ' + esc(o.numero) + '</p>';
+  if (t.motivo === 'Orden de compra pendiente') return '<p class="nota cx-oc-chica mf-mal">⚠️ Orden de compra pendiente: todavía no tiene su número en Albor y la factura no se puede cargar hasta que esté.</p>';
+  return '<p class="nota cx-oc-chica">Sin orden de compra' + (t.motivo ? ' · ' + esc(t.motivo) : '') + '</p>';
 }
 
 /** Lo comprado al lado de lo facturado (leído por la IA), producto por producto, con "Ver orden de compra" y "Ver factura" debajo. */
@@ -523,12 +520,13 @@ async function agregarNotaUI(b, despues) {
    La IA la copia; el servidor hace las cuentas y la compara con la compra. Acá se ve lo leído, lo que no
    cierra o no coincide (⛔ no coincide con esta compra / ⚠️ para revisar) y se corrige a mano. */
 function htmlFacturaCt(t, l) {
-  if (!t.factura) return '<p class="nota">Adjuntá el PDF de la factura: la IA la lee y la compara con la compra. Con la compra recibida y la factura cargada en Albor, la tarjeta pasa a "Factura cargada".</p>' +
+  if (!t.factura) return '<h3>🧾 Factura</h3><p class="nota">Adjuntá el PDF de la factura: la IA la lee y la compara con la compra. Con la compra recibida y la factura cargada en Albor, la tarjeta pasa a "Factura cargada".</p>' +
     '<button type="button" class="btn" id="cx-fac-cargar">🧾 Adjuntar factura</button>';
+  // Feli (21/12): con el formato de la tarjeta de Facturas: los avisos, «Fecha · Total», el detalle (productos, neto, IVA y total),
+  // CAE y a nombre de quién; abajo los arreglos en gris (Corregir, Leer de nuevo…) y a la derecha «Ver factura» y Albor.
   const f = l && l.datos, c = l && l.comparacion, m = f ? f.moneda : 'ARS';
   const li = function (x) { return '<li>' + esc(x) + '</li>'; };
-  let h = '<p>🧾 <b>' + esc(f && f.numero ? 'Factura ' + (f.letra ? f.letra + ' ' : '') + 'N° ' + f.numero : t.factura.nombre) + '</b>' +
-          (f && f.numero ? ' <small class="nota">' + esc(t.factura.nombre) + '</small>' : '') + '</p>';
+  let h = '<h3 class="md-tit">🧾 ' + esc(f && f.numero ? 'Factura ' + (f.letra ? f.letra + ' ' : '') + f.numero : t.factura.nombre) + '</h3>';
   if (!f) h += '<p class="nota">Todavía no se leyó. «Leer la factura» la lee con la IA y la compara con la compra (tarda unos segundos).</p>';
   else {
     const todo = c.graves.concat(f.problemas, c.avisos);
@@ -540,24 +538,13 @@ function htmlFacturaCt(t, l) {
       if (f.problemas.length || c.avisos.length) h += '<div class="cx-fac-r aviso"><b>⚠️ Para revisar</b><ul>' + f.problemas.concat(c.avisos).map(li).join('') + '</ul></div>';
       h += '<div class="ad-acciones"><button type="button" class="btn" id="cx-fac-revisada">✅ Ya lo revisé: está bien</button></div>';
     }
-    h += '<dl class="ad-datos"><dt>Proveedor</dt><dd>' + esc([f.emisor, f.cuit ? 'CUIT ' + f.cuit : ''].filter(Boolean).join(' · ') || '—') + '</dd>' +
-      '<dt>Fecha</dt><dd>' + esc(f.fecha || '—') + (f.vencimiento ? ' · vence ' + esc(f.vencimiento) : '') + '</dd>' +
-      (f.cae ? '<dt>CAE</dt><dd>' + esc(f.cae) + (f.vtoCae ? ' · vence ' + esc(f.vtoCae) : '') + '</dd>' : '') +
-      (f.ordenCompra ? '<dt>Orden que dice</dt><dd>' + esc(f.ordenCompra) + '</dd>' : '') + '</dl>' +
-      '<table class="cx-tabla"><thead><tr><th>Producto</th><th>Cant.</th><th>Precio</th><th>IVA</th><th>Importe</th></tr></thead><tbody>' +
-      f.renglones.map(function (x) {
-        return '<tr' + (x.cierra === false ? ' class="cx-mal"' : '') + '><td>' + (x.cierra === false ? '⚠️ ' : '') + esc(x.texto) + '</td><td>' + esc(x.cant === null ? '' : String(x.cant)) +
-          '</td><td>' + esc(dinero(x.precio, m)) + '</td><td>' + esc(x.iva === null || x.iva === undefined ? '' : x.iva + ' %') + '</td><td>' + esc(dinero(x.importe, m)) + '</td></tr>';
-      }).join('') + '</tbody></table>' +
-      '<dl class="ad-datos cx-totales">' + (f.neto !== null ? '<dt>Neto gravado</dt><dd>' + esc(dinero(f.neto, m)) + '</dd>' : '<dt>Suma</dt><dd>' + esc(dinero(f.suma, m)) + '</dd>') +
-        (f.noGravado ? '<dt>No gravado</dt><dd>' + esc(dinero(f.noGravado, m)) + '</dd>' : '') + (f.exento ? '<dt>Exento</dt><dd>' + esc(dinero(f.exento, m)) + '</dd>' : '') +
-        f.iva.map(function (x) { return '<dt>IVA ' + esc(x.tasa === null ? '' : x.tasa + ' %') + '</dt><dd>' + esc(dinero(x.importe, m)) + '</dd>'; }).join('') +
-        f.percepciones.map(function (x) { return '<dt>' + esc(x.nombre || 'Percepción') + '</dt><dd>' + esc(dinero(x.importe, m)) + '</dd>'; }).join('') +
-        '<dt>Total</dt><dd><b>' + esc(dinero(f.total, m)) + '</b></dd>' +
-        // Para controlar el IVA (Feli, 31/10): el que se esperaba según el presupuesto de la compra
-        (c.iva ? '<dt>IVA según la compra</dt><dd>' + esc(dinero(c.iva.compra, m)) + ' (' + esc(String(c.iva.tasa).replace('.', ',')) + ' %)</dd>' : '') + '</dl>' +
-      '<p class="nota">Leída por la IA el ' + esc(new Date(l.cuando).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })) +
-        (l.corregida && l.corregida.length ? ' · corregida a mano por ' + esc(l.corregida[l.corregida.length - 1].quien) : '') + '</p>';
+    h += '<div class="md-lec"><p>' + [f.fecha ? 'Fecha ' + esc(f.fecha) : '', f.total !== null && f.total !== undefined ? 'Total <b>' + esc(dinero(f.total, m)) + '</b>' : '',
+                                      f.ordenCompra ? 'Orden de compra ' + esc(f.ordenCompra) : ''].filter(String).join(' · ') + '</p>' +
+      htmlDetalleFacturaMail({ moneda: m, neto: f.neto, total: f.total,
+        detalle: { renglones: f.renglones || [], ivas: f.iva || [], percepciones: f.percepciones || [], cae: f.cae || '', vencimiento: f.vtoCae || f.vencimiento || '',
+                   cliente: f.cliente || '', cuitCliente: f.cuitCliente || '', cotizacion: f.cotizacion } }) +
+      // Para controlar el IVA (Feli, 31/10): el que se esperaba según el presupuesto de la compra
+      (c.iva ? '<p class="nota">IVA según la compra: ' + esc(dinero(c.iva.compra, m)) + ' (' + esc(String(c.iva.tasa).replace('.', ',')) + ' %)</p>' : '') + '</div>';
   }
   const al = t.factura.albor;
   if (al) h += '<div class="cx-fac-r ' + (al.estado === 'Cargada' ? 'ok' : al.estado === 'Probada' ? '' : 'aviso') + '"><b>' +
@@ -569,14 +556,19 @@ function htmlFacturaCt(t, l) {
   // Fase 7, Paso 4 (Feli, 14/11): llegó por mail y se adjuntó sola (o la eligió una persona en 📥 Facturas)
   if (t.factura.mail) h += '<p class="cx-fac-mail">' + (t.factura.sola ? '🤖 <b>Adjuntada sola</b> desde el mail' + (t.factura.como === 'orden' ? ' (por el número de orden)' : t.factura.como === 'montos' ? ' (coincide en el total y en cada producto)' : '')
                                                                  : '📥 Adjuntada desde el mail') + '</p>';
-  return h + '<div class="ad-acciones"><button type="button" class="btn2" data-ver="' + esc(t.factura.archivo) + '">Ver la factura</button>' +
-    (f ? '<button type="button" class="btn2" id="cx-fac-corregir">✏️ Corregir</button>' : '') +
+  h += '<div class="md-arreglar">' +
+    (f ? '<button type="button" class="link-gris" id="cx-fac-corregir">✏️ Corregir</button>' : '') +
+    '<button type="button" class="link-gris" id="cx-fac-leer">' + (f ? '🔁 Leer de nuevo' : '🤖 Leer la factura') + '</button>' +
+    '<button type="button" class="link-gris" id="cx-fac-otra">Reemplazar</button>' +
     // La que se cargó a mano en Albor (sin orden de compra, o si la extensión no pudo): la marca la persona
-    (!al || al.estado !== 'Cargada' ? '<button type="button" class="btn2" id="cx-fac-amano">Ya la cargué en Albor</button>' : '') +
-    '<button type="button" class="btn2" id="cx-fac-leer">' + (f ? '🔁 Leer de nuevo' : '🤖 Leer la factura') + '</button>' +
-    '<button type="button" class="btn2" id="cx-fac-otra">Reemplazar</button>' +
-    (t.factura.mail ? '<button type="button" class="btn2 peligro-btn2" id="cx-fac-deshacer" data-mail="' + esc(t.factura.mail) + '">No es de esta compra (pasa a Facturas)</button>'
-                    : '<button type="button" class="btn2 peligro-btn2" id="cx-fac-sacar">Sacar</button>') + '</div>';
+    (!al || al.estado !== 'Cargada' ? '<button type="button" class="link-gris" id="cx-fac-amano">Ya la cargué en Albor</button>' : '') +
+    (t.factura.mail ? '<button type="button" class="link-gris" id="cx-fac-deshacer" data-mail="' + esc(t.factura.mail) + '">No es de esta compra (pasa a Facturas)</button>'
+                    : '<button type="button" class="link-gris" id="cx-fac-sacar">Sacar</button>') + '</div>';
+  return h + '<div class="md-pie"><div>' + (f && l.cuando ? '<small class="nota">Leída por la IA el ' + esc(new Date(l.cuando).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })) +
+      (l.corregida && l.corregida.length ? ' · corregida a mano por ' + esc(l.corregida[l.corregida.length - 1].quien) : '') + '</small>' : '') + '</div>' +
+    '<div class="md-pie-d"><button type="button" class="btn2" data-ver="' + esc(t.factura.archivo) + '">Ver factura</button>' +
+    // Feli (30/10): cargarla en Albor; en Compradas, "anticipadamente". Con la orden pendiente no se puede (Feli, 16/11)
+    '<button type="button" class="btn2" id="cx-fac-albor">' + (t.recibido ? 'Cargar la factura en Albor' : 'Cargar en Albor anticipadamente') + '</button></div></div>';
 }
 
 /** La IA lee la factura (hasta 150 s) y el servidor la compara con la compra. */
@@ -1388,7 +1380,7 @@ function htmlDocumento(d, op) {
   if (d.noSePudo) return '<p class="mf-mal">⚠️ Este mail no se pudo traer (era muy pesado para el servidor): abrilo en Gmail.</p>' + htmlVerMailDoc(d);
   const notas = htmlNotasCt(d.comentarios, d.notasEn || d.id);
   let h = '<h3 class="md-tit">' + esc(tituloDoc(d)) + '</h3>' + htmlLugarDoc(d);
-  if (op.tablero) h += htmlAccionesFactura(d) + htmlImputacionDoc(d) + notas;
+  if (op.tablero) h += htmlAccionesFactura(d) + htmlImputacionDoc(d);       // Feli (21/12): las notas van al final de todo
   h += htmlLecturaDoc(d);
   if (op.tablero) h += htmlPegadoDoc(d);
   else h += notas;
@@ -1396,7 +1388,7 @@ function htmlDocumento(d, op) {
   h += '<div class="md-pie"><div>' + (d.mail && (d.mail.texto || (d.otros && d.otros.length) || d.mail.resumen) ? '<button type="button" class="link-gris" data-vermail="' + esc(d.id) + '">' + (MF.verMail[d.id] ? 'Esconder el mail' : 'Ver mail') + '</button>' : '') + '</div>' +
        '<div class="md-pie-d">' + (d.archivo ? '<button type="button" class="btn2" data-ver="' + esc(d.archivo) + '">Ver ' + esc(nombrePapel(d)) + '</button>' : '') +
        (op.lista && (d.enCompra || d.enFacturas) ? '<button type="button" class="btn2" data-entablero="' + esc(d.id) + '">Ver en tablero</button>' : '') + '</div></div>';
-  return h + (MF.verMail[d.id] ? htmlVerMailDoc(d) : '');
+  return h + (MF.verMail[d.id] ? htmlVerMailDoc(d) : '') + (op.tablero ? notas : '');
 }
 /** Feli (18/11): ✏️ Corregir lo leído de una factura del mail (la misma ventana que en Pedidos). */
 async function corregirDocUI(id, despues) {
