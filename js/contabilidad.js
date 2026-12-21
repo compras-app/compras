@@ -489,7 +489,9 @@ function htmlComparadoCt(cmp, o, t) {
              (x.linea ? htmlCuentaProd(cuentaDeProductoCt(x.linea)) : '') +
              '</td><td>' + lado(x.comprado, cmp.moneda, 'total') + '</td><td>' + lado(x.facturado, cmp.monedaFactura, 'importe') + '</td><td>' + (x.igual ? '✅' : '⚠️') + '</td></tr>';
     }).join('') +
-    '<tr class="cx-cmp-tot"><td>Total sin IVA</td><td><b>' + esc(dinero(cmp.totalCompra, cmp.moneda)) + '</b></td><td><b>' + esc(dinero(cmp.netoFactura, cmp.monedaFactura)) + '</b>' +
+    '<tr class="cx-cmp-tot"><td>Total sin IVA</td><td><b>' + esc(dinero(cmp.totalCompra, cmp.moneda)) + '</b>' +
+      (cmp.totalCompraConIva !== null && cmp.totalCompraConIva !== undefined ? '<br><small class="nota">con IVA ' + esc(dinero(cmp.totalCompraConIva, cmp.moneda)) + '</small>' : '') +    // Feli (21/12)
+      '</td><td><b>' + esc(dinero(cmp.netoFactura, cmp.monedaFactura)) + '</b>' +
       (cmp.totalFactura !== null && cmp.totalFactura !== undefined ? '<br><small class="nota">con IVA ' + esc(dinero(cmp.totalFactura, cmp.monedaFactura)) + '</small>' : '') + '</td><td></td></tr>' +
     '</tbody></table></div>' + pies + '</div>';
 }

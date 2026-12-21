@@ -1196,7 +1196,7 @@ async function armarOrdenPDF(d) {
   if (conIva) tot.push(['Total (IVA incluido)', d.total]);
   else {
     tot.push([d.conIva === 'no' ? 'Subtotal (sin IVA)' : 'Subtotal', d.subtotal]);
-    if (d.iva !== null && d.iva !== undefined) tot.push(['IVA', d.iva]);
+    if (d.iva !== null && d.iva !== undefined) tot.push([d.ivaTasa ? 'IVA ' + String(d.ivaTasa).replace('.', ',') + ' %' : 'IVA', d.iva]);   // Feli (21/12)
     if (d.total !== null && d.total !== undefined) tot.push(['Total', d.total]);
   }
   tot.forEach(function (t, i) {
