@@ -45,6 +45,7 @@ function plataRp(t, moneda) { return (moneda === 'USD' ? 'US$ ' : '$ ') + nro(t,
 function fechaRp(iso) { if (!iso) return '—'; const d = String(iso).slice(0, 10).split('-'); return d[2] + '/' + d[1] + '/' + d[0].slice(2); }
 
 function mostrarReportes() {
+  $('rp-bruto').hidden = !(APP.yo && APP.yo.admin);     // datos en bruto: solo admins (Feli, 21/12)
   if (!RP.filtros) {
     RP.filtros = { desde: haceUnMes(), hasta: hoyAr(), sitio: '', rubro: '', comprador: '', tablero: 'compras' };
     $('rp-desde').value = RP.filtros.desde;
@@ -698,3 +699,69 @@ function excelStock(libro, r) {
   });
   XLSX.writeFile(libro, 'Consumo mensual ' + hoyAr() + '.xlsx');
 }
+
+/* ---------- Datos en bruto (Feli, 21/12) ----------
+   Todas las tablas de las tarjetas tal cual (todas las columnas), una hoja por tabla y un Léeme al principio que explica
+   qué es cada una y cómo se unen, para pasarlo por una IA. El servidor las manda de a partes (getDatosEnBruto). */
+const LEEME_BRUTO = [
+  'Datos en bruto de la app de compras: cada hoja es una tabla, con todas sus columnas tal como están guardadas.',
+  'Cómo se unen:',
+  '• Ref = el pedido (hoja Pedidos). Las Ref que empiezan con "W" son tarjetas de seguimiento (hoja Seguimiento); con "M", pedidos masivos; con "K", tareas.',
+  '• ID Línea = un producto (hoja Productos). Su columna Ref dice de qué pedido es y Tarjeta, en qué tarjeta de seguimiento está.',
+  '• Los proveedores son "P…" (hoja Proveedores) y las personas se nombran por su nombre (hoja Personas).',
+  '• Cuenta = el código de la hoja Cuentas contables. Presupuesto = el ID de la hoja Presupuestos.',
+  '• La hoja Historia tiene cada cambio de cada tarjeta: un cambio de Columna es un movimiento en el tablero (con quién y cuándo).',
+  'Las fechas están en hora de Argentina (aaaa-mm-dd hh:mm:ss). Las columnas con { … } o [ … ] son datos en formato JSON.',
+  'No están: los chats de WhatsApp, las sesiones ni lo de prueba. Un texto de más de 32.000 letras está cortado (Excel no deja más).',
+  'Los tableros: Compras (Entrantes → Por cotizar → Decisión), Entregas (las tarjetas de seguimiento hasta Entregado), Servicios y Contabilidad.'
+];
+async function pedirParteBruto(cual, desde) {
+  let r = null;
+  for (let i = 0; i < 3; i++) {
+    r = await api('getDatosEnBruto', cual, desde);
+    if (r.ok) return r;
+  }
+  return r;
+}
+async function bajarDatosEnBruto() {
+  const b = $('rp-bruto');
+  if (b.disabled) return;
+  b.disabled = true;
+  try {
+    try { await cargarXlsx(); } catch (e) { return notaAd('rp-estado', e.message); }
+    notaAd('rp-estado', 'Preparando la descarga…');
+    const lista = await pedirParteBruto('', 0);
+    if (!lista.ok) return notaAd('rp-estado', textoDeError(lista));
+    const libro = XLSX.utils.book_new(), hojas = [];
+    for (const t of lista.tablas) {
+      let filas = [], enc = [], desde = 0, total = 0;
+      do {
+        notaAd('rp-estado', 'Bajando ' + t.hoja + '… ' + (total ? Math.min(desde, total).toLocaleString('es-AR') + ' de ' + total.toLocaleString('es-AR') : ''));
+        const r = await pedirParteBruto(t.t, desde);
+        if (!r.ok) return notaAd('rp-estado', 'No se pudo bajar ' + t.hoja + ': ' + textoDeError(r));
+        enc = r.enc; total = r.total;
+        filas = filas.concat(r.filas);
+        desde = r.sigue;
+      } while (desde !== null && desde !== undefined);
+      hojas.push({ t: t, enc: enc, filas: filas });
+    }
+    const leeme = [['Léeme'], ['Bajado el ' + hoyAr()], []].concat(LEEME_BRUTO.map(function (x) { return [x]; }))
+      .concat([[], ['Hoja', 'Filas', 'Qué tiene']])
+      .concat(hojas.map(function (h) { return [h.t.hoja, h.filas.length, h.t.que]; }));
+    const hl = XLSX.utils.aoa_to_sheet(leeme);
+    hl['!cols'] = [{ wch: 28 }, { wch: 8 }, { wch: 120 }];
+    XLSX.utils.book_append_sheet(libro, hl, 'Léeme');
+    hojas.forEach(function (h) {
+      const hoja = XLSX.utils.aoa_to_sheet([h.enc].concat(h.filas));
+      hoja['!cols'] = h.enc.map(function () { return { wch: 18 }; });
+      if (h.filas.length) hoja['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: h.filas.length, c: h.enc.length - 1 } }) };
+      XLSX.utils.book_append_sheet(libro, hoja, h.t.hoja.replace(/[\\/?*[\]:]/g, '').slice(0, 31));
+    });
+    notaAd('rp-estado', 'Armando el Excel…');
+    XLSX.writeFile(libro, 'Datos en bruto de las tarjetas ' + hoyAr() + '.xlsx');
+    notaAd('rp-estado', '✅ Listo: ' + hojas.reduce(function (n, h) { return n + h.filas.length; }, 0).toLocaleString('es-AR') + ' filas en ' + hojas.length + ' hojas.');
+  } finally {
+    b.disabled = false;
+  }
+}
+$('rp-bruto').addEventListener('click', bajarDatosEnBruto);
