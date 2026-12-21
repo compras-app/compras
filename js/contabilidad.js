@@ -1337,7 +1337,9 @@ function htmlDetalleFacturaMail(f) {
   const num = function (n) { return n === null || n === undefined ? '' : Number(n).toLocaleString('es-AR', { maximumFractionDigits: 4 }); };
   let h = '<div class="mf-det"><table><thead><tr><th>Producto</th><th>Cant.</th><th>Precio unit.</th><th>Importe</th><th>IVA</th></tr></thead><tbody>' +
     d.renglones.map(function (r) {
-      return '<tr><td>' + esc(r.texto || '') + '</td><td>' + esc(num(r.cant) + (r.unidad ? ' ' + r.unidad : '')) + '</td><td>' + esc(dinero(r.precio, m)) + '</td><td>' + esc(dinero(r.importe, m)) + '</td><td>' +
+      return '<tr><td>' + esc(r.texto || '') + '</td><td>' + esc(num(r.cant) + (r.unidad ? ' ' + r.unidad : '')) + '</td><td>' + esc(dinero(r.precio, m)) +
+             (r.bonif ? '<br><small class="nota">lista ' + esc(dinero(r.precioLista, m)) + ' − ' + esc(num(r.bonif)) + ' %</small>' : '') +     // Feli (21/12): el descuento del renglón
+             '</td><td>' + esc(dinero(r.importe, m)) + '</td><td>' +
              esc(r.iva === null || r.iva === undefined ? '' : num(r.iva) + ' %') + '</td></tr>';
     }).join('') + '</tbody></table><div class="mf-det-tot">';
   const fila = function (t, v) { return v === null || v === undefined || v === '' ? '' : '<div><span>' + esc(t) + '</span><b>' + esc(v) + '</b></div>'; };
