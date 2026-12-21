@@ -589,7 +589,7 @@ async function confirmarCompra(aMano) {
         '<textarea id="cq-msj" rows="' + (conOrden ? 6 : 10) + '">' + esc(conOrden ? mensajeOrden(oq) : mensajeCompra(g)) + '</textarea>' +
         // Feli (29/10): observaciones del presupuesto que van en la orden de compra (se dejan las que sirvan)
         (conOrden ? '<label for="cq-iva" style="margin-top:10px;display:block">Los precios del presupuesto son' +
-                    (ivaP ? '' : ' <small class="nota">(el presupuesto no lo dice: elegilo para que la orden salga bien)</small>') + '</label>' +
+                    (ivaP ? ' <small class="nota">(lo dice el presupuesto; si está mal, cambialo en el presupuesto)</small>' : ' <small class="nota">(el presupuesto no lo dice: elegilo para que la orden salga bien)</small>') + '</label>' +
                     '<select id="cq-iva"><option value="">Elegí…</option><option value="no">Sin IVA (la orden suma el IVA)</option>' +
                     '<option value="si">Con IVA (la orden dice "IVA incluido")</option></select>' : '') +
         (conOrden ? '<label for="cq-obs" style="margin-top:10px;display:block">Observaciones en la orden de compra <small class="nota">(opcional; vienen las del presupuesto: dejá las que sirvan)</small></label>' +
@@ -599,6 +599,7 @@ async function confirmarCompra(aMano) {
           const sel = $('cq-iva');
           if (!sel) return;
           sel.value = ivaP;
+          sel.disabled = !!ivaP;          // Feli (21/12): si el presupuesto lo dice, no se elige lo contrario
           const revisar = function () { $('dg-comprar').disabled = !sel.value; };
           sel.addEventListener('change', revisar);
           revisar();

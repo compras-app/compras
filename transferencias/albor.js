@@ -4328,7 +4328,7 @@ async function teclearNumero(pg, selector, valor){
 function queCambiaOC(c){
   var q = [];
   if(c.insumo !== c.insumoViejo) q.push((c.nombreViejo || c.insumoViejo) + ' → ' + c.insumo + ' · ' + c.nombre);
-  if(c.precio != null) q.push('precio ' + plataAlbor(c.precioViejo) + ' → ' + plataAlbor(c.precio) + ' (sin IVA, como la factura)');
+  if(c.precio != null) q.push('precio ' + plataAlbor(c.precioViejo) + ' → ' + plataAlbor(c.precio) + ' (como la factura)');
   return q.join(' · ');
 }
 // ¿El renglón de la orden en Albor todavía no tiene el precio nuevo?
