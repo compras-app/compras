@@ -4386,12 +4386,12 @@ function corregir_orden_compra(o){
       await esperar(pg, 40000);
       var filas = (await pg.evaluar(JS_RENGLONES_OC)) || [];
       var destino = renglonesDeCambios(filas, o.cambios);
-      var hechos = [], avisos = [];
+      var hechos = [], avisos = [], yaBien = [];        // Feli (21/12): lo que ya estaba bien no cuenta como cambio
       for(var i = 0; i < o.cambios.length; i++){
         var c = o.cambios[i], f = destino[i];
         charla.revisar();
         if(!f){ avisos.push('No encontré en la orden el renglón «' + c.texto + '»: cambiale el insumo a mano a ' + c.insumo + ' · ' + c.nombre + '.'); continue; }
-        if(limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0 && !precioPorArreglar(f, c)){ hechos.push(c.texto + ': ya tenía ' + c.nombre + (c.precio != null ? ' y el precio sin IVA' : '')); continue; }
+        if(limpioOC(f.insumo).indexOf(limpioOC(c.nombre)) >= 0 && !precioPorArreglar(f, c)){ yaBien.push(c.texto); continue; }
         charla.decir('Renglón «' + c.texto + '»: ' + queCambiaOC(c));
         var ok = false;
         for(var intento = 1; intento <= 2 && !ok; intento++){
@@ -4406,7 +4406,14 @@ function corregir_orden_compra(o){
         if(ok) hechos.push(c.texto + ': ' + queCambiaOC(c));
         else avisos.push('No pude cambiar «' + c.texto + '»: ' + queCambiaOC(c) + '. Hacelo a mano.');
       }
-      var resumen = 'Revisá la orden ' + o.numero + ' en Albor antes de guardarla. Cambié:\n• ' + (hechos.join('\n• ') || 'ningún renglón') +
+      // Feli (21/12): si en Albor ya estaba todo bien (se arregló antes), no hay nada que guardar: sigue con la factura
+      if(!hechos.length && !avisos.length){
+        charla.decir('La orden ' + o.numero + ' ya estaba bien en Albor (' + yaBien.join(', ') + '): no hace falta guardarla. Sigo con la factura.');
+        await pg.ir(C.BASE + URL_ORDENES);
+        return { ok: true, yaEstaba: true, pdf: '', cambiados: o.cambios.map(function(c){ return c.fila; }), faltan: [] };
+      }
+      var resumen = 'Revisá la orden ' + o.numero + ' en Albor antes de guardarla. Cambié:\n• ' + hechos.join('\n• ') +
+                    (yaBien.length ? '\n\nYa estaban bien: ' + yaBien.join(', ') + '.' : '') +
                     (avisos.length ? '\n\n⚠️ ' + avisos.join('\n⚠️ ') : '');
       if(o.prueba){
         await charla.pausa(resumen + '\n\n🧪 Es una prueba: NO la guardo. Tocá el botón y sigo con la factura (con la orden como estaba).', 'Seguir sin guardar');

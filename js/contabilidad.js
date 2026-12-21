@@ -775,16 +775,16 @@ async function dialogoNoAlbor(x, titulo, extra) {
 }
 
 async function arreglarOrdenEnAlbor(id, arreglo) {
-  OC_ALBOR.abrir('Arreglando la orden ' + arreglo.numero + ' en Albor (cuentas cambiadas)');
+  OC_ALBOR.abrir('Arreglando la orden ' + arreglo.numero + ' en Albor (cuenta o precio)');
   const x = await conAbandonoAlbor(window.AlborExt.api.corregir_orden_compra(arreglo), 'Cancelaste el arreglo de la orden. En Albor no se guardó nada y la factura no se cargó.');
-  if (!x.ok) { await dialogoNoAlbor(x, 'La orden no se arregló', 'La factura se carga cuando la orden tenga las cuentas nuevas.'); return x; }
+  if (!x.ok) { await dialogoNoAlbor(x, 'La orden no se arregló', 'La factura se carga cuando la orden esté arreglada.'); return x; }
   if (x.prueba) return x;
-  const pdf = x.pdf ? { id: 'J' + nuevoId(), nombre: 'Orden de compra ' + arreglo.numero + ' (Albor, cuentas corregidas)', base64: x.pdf } : null;
+  const pdf = x.pdf ? { id: 'J' + nuevoId(), nombre: 'Orden de compra ' + arreglo.numero + ' (Albor, corregida)', base64: x.pdf } : null;
   const y = await apiLenta('ordenCorregidaEnAlbor', id, x.cambiados || [], pdf);
   if (!y.ok) { await dialogoNoAlbor({ ok: false, motivo: y.sinConexion ? '📶 La orden quedó arreglada en Albor, pero no hubo señal para anotarlo. Tocá «Cargar» de nuevo: la encuentra arreglada y sigue.' : y.error }, 'La orden no se anotó'); return { ok: false }; }
   if (x.faltan && x.faltan.length) {
-    await dialogoNoAlbor({ ok: false, motivo: 'En la orden quedaron renglones con la cuenta de antes: ' + x.faltan.join(', ') + '.' },
-                         'La orden quedó a medias', 'Cambiales el insumo a mano en Albor y tocá «Cargar» de nuevo: la factura no se cargó.');
+    await dialogoNoAlbor({ ok: false, motivo: 'En la orden quedaron renglones sin arreglar: ' + x.faltan.join(', ') + '.' },
+                         'La orden quedó a medias', 'Arreglalos a mano en Albor y tocá «Cargar» de nuevo: la factura no se cargó.');
     return { ok: false };
   }
   return x;
