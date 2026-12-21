@@ -1452,3 +1452,12 @@ html .caja.pn-ficha .pn-cab-t h2{font-size:20px;font-weight:700;text-transform:n
 #fc-cols .tarjeta.fc-arrastrando{opacity:.45}
 /* Feli (21/12): la orden de compra en chiquito, al final de la tarjeta de Pedidos */
 .cx-oc-chica{font-size:12px;margin-top:2px}
+/* Feli (21/12): la aprobación por producto en el cuadro comparativo */
+.cq-aprob{display:inline-block;font-size:11px;font-weight:700;border-radius:9px;padding:1px 7px;margin:2px 0 4px;border:1px solid currentColor}
+.cq-aprob.esperando{color:#e0b040}
+.cq-aprob.si{color:#5fbf7a}
+.cq-aprob.no{color:#e07070;font-weight:600}
+.cq-aprob-b{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 6px}
+.cq-tabla td.cq-cas:has(.cq-aprob.esperando){background:rgba(224,176,64,.10)}
+.cq-aprob-aviso{background:rgba(224,176,64,.14);border:1px solid rgba(224,176,64,.5);border-radius:10px;padding:8px 12px;margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media print{.cq-aprob{font-size:7.5px!important;color:#000!important}}

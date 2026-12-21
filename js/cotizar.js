@@ -428,14 +428,18 @@ function pintarAprobacion() {
   // Un servicio también se manda a aprobar desde su Decisión (Feli, 2026-10-04)
   const sv = p && p.servicio ? buscarServicio(ref) : null;
   const columna = p && p.servicio ? (sv ? sv.columna : p.columna) : (t ? t.columna : (p && p.columna));
-  const puedeMandar = APP.yo.admin && p && columna === (p.servicio ? colDecisionServicio() : colDecision());   // también una tarjeta de seguimiento (Feli, 4/11)
+  // Feli (21/12): los pedidos se mandan a aprobar desde el cuadro comparativo, producto por producto; acá, solo los servicios
+  const puedeMandar = APP.yo.admin && p && p.servicio && columna === colDecisionServicio();
   const a = aprobacionVista(ref, p);
   b.hidden = TB.tipo === 'tarea' || !p || (!a && !esperan.length && !puedeMandar);
-  bloqueArriba('tj-aprob-b', !b.hidden && !esperan.length && !!a && a.estado === 'Esperando' && a.aprueba === APP.yo.nombre);
+  const items = a && a.items ? Object.keys(a.items).map(function (k) { return a.items[k]; }) : null;
+  const mias = items ? items.filter(function (x) { return x.e === 'Esperando' && x.aprueba === APP.yo.nombre; }).length : 0;
+  bloqueArriba('tj-aprob-b', !b.hidden && !esperan.length && !!a && a.estado === 'Esperando' && (items ? mias > 0 : a.aprueba === APP.yo.nombre));
   if (b.hidden) return;
   const fecha = function (iso) { return iso ? ' (' + fechaCorta(iso) + ')' : ''; };
   let html = '';
-  if (esperan.length) html = '<div class="cot-fila espera">' + (APP.enLinea ? '⏳ Mandando el pedido de aprobación…' : '⏳ El pedido de aprobación se manda solo cuando vuelva la señal.') + '</div>';
+  if (items) html = htmlAprobItems(items, mias);
+  else if (esperan.length) html = '<div class="cot-fila espera">' + (APP.enLinea ? '⏳ Mandando el pedido de aprobación…' : '⏳ El pedido de aprobación se manda solo cuando vuelva la señal.') + '</div>';
   else if (a && a.estado === 'Esperando') {
     html = '<div class="cot-fila"><b>⏳ Esperando aprobación de ' + esc(a.aprueba) + '</b><div class="sub">Lo mandó ' + esc(a.pidio) + esc(fecha(a.fecha)) + '</div>' +
       (a.aprueba === APP.yo.nombre ? '<div class="cambio-b"><button type="button" class="btn-chico si" id="tj-aprob-si">✅ Aprobar ' + (p.servicio ? 'servicio' : 'compra') + '</button>' +
@@ -448,7 +452,22 @@ function pintarAprobacion() {
   m.hidden = !puedeMandar || !!esperan.length || !!(a && a.estado === 'Esperando');
   m.textContent = a ? '📨 Volver a mandar a aprobar' : '📨 Mandar a aprobar';
   if ($('tj-aprob-si')) $('tj-aprob-si').addEventListener('click', function () { decidirAprobacionUI(ref, true); });
+  if ($('tj-aprob-cuadro')) $('tj-aprob-cuadro').addEventListener('click', function () { abrirCuadro(ref); });
   if ($('tj-aprob-no')) $('tj-aprob-no').addEventListener('click', function () { decidirAprobacionUI(ref, false); });
+}
+
+/** Feli (21/12): la aprobación por producto (pedida desde el cuadro), en la tarjeta: qué espera, qué se aprobó y qué no. */
+function htmlAprobItems(items, mias) {
+  const grupo = function (e) { return items.filter(function (x) { return x.e === e; }); };
+  const lista = function (l) { return '<div class="sub">' + l.map(function (x) { return esc(x.nombre || 'Producto') + (x.prov ? ' · ' + esc(x.prov) : '') + (x.motivo ? ' (' + esc(x.motivo) + ')' : ''); }).join('<br>') + '</div>'; };
+  const esp = grupo('Esperando'), si = grupo('Aprobada'), no = grupo('No aprobada');
+  const quien = function (l, k) { return esc(String(l[0][k] || '').split(' ')[0]); };
+  let h = '';
+  if (esp.length) h += '<div class="cot-fila"><b>⏳ ' + esp.length + ' esperando aprobación de ' + quien(esp, 'aprueba') + '</b>' + lista(esp) + '</div>';
+  if (si.length) h += '<div class="cot-fila"><b>✅ ' + si.length + ' aprobado' + (si.length === 1 ? '' : 's') + ' por ' + quien(si, 'decidio') + '</b>' + lista(si) + '</div>';
+  if (no.length) h += '<div class="cot-fila mal"><b>❌ ' + no.length + ' no aprobado' + (no.length === 1 ? '' : 's') + '</b>' + lista(no) + '</div>';
+  return h + '<div class="cambio-b"><button type="button" class="btn-chico' + (mias ? ' si' : '') + '" id="tj-aprob-cuadro">📊 ' +
+    (mias ? 'Abrir el cuadro para aprobar' : 'Ver en el cuadro comparativo') + '</button></div>';
 }
 
 $('tj-aprobar-mandar').addEventListener('click', async function () {

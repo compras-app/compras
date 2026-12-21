@@ -165,7 +165,7 @@ function armarFiltros() {
   TB.filtros = { mios: !admin, sitio: '', resp: '', aprobar: false };   // pedido de Feli: los no admins entran con "Mis pedidos"
   const sitio = $('tb-sitio'), resp = $('tb-resp');
   $('tb-sitio-l').hidden = $('tb-resp-l').hidden = !admin;
-  $('tb-aprobar').hidden = !APP.yo.aprueba;
+  $('tb-aprobar').hidden = !(APP.yo.aprueba || admin);          // Feli (21/12): también los admins
   if (admin) {
     sitio.innerHTML = '<option value="">Ver todos</option>' +
       (APP.config.sitiosFiltro || APP.config.sitios || []).map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('');
@@ -190,7 +190,7 @@ function pintarFiltros() {
   $('tb-resp').value = TB.filtros.resp;
   $('tb-aprobar').setAttribute('aria-pressed', String(!!TB.filtros.aprobar));
   // Paso 6: el botón del bloque de filtros (celular) dice lo que está elegido
-  const f = TB.filtros, lo = [f.aprobar ? '⏳ Para aprobar' : f.mios ? 'Mis pedidos' : 'Todos'];
+  const f = TB.filtros, lo = [f.aprobar ? '⏳ Esperando aprobación' : f.mios ? 'Mis pedidos' : 'Todos'];
   if (f.sitio) lo.push(f.sitio);
   if (f.resp) lo.push(f.resp === '-' ? 'Sin responsable' : f.resp);
   $('tb-filtros-b').textContent = '⚙︎ Filtros · ' + lo.join(' · ');
@@ -202,7 +202,7 @@ $('tb-filtros-b').addEventListener('click', function () {
 });
 function seVe(t) {
   const f = TB.filtros;
-  // Feli (19/10): "Para aprobar" (solo quien aprueba) muestra únicamente las que esperan su aprobación, de quien sea
+  // Feli (19/10): "Esperando aprobación" (quien aprueba y, desde el 21/12, los admins) muestra únicamente las que esperan aprobación
   if (f.aprobar) { if (t.aprobacion !== 'Esperando') return false; }
   else if (f.mios && !esMio(t)) return false;
   // Una tarjeta de trabajo puede juntar pedidos de varias granjas (Tanda verde): "G1 - …, G3 - …"
@@ -566,6 +566,11 @@ async function cargarTablero() {
                  standby: r.standby || 'Stand by', tanda: r.tanda || null };
     if (typeof notifSinLeer === 'function' && r.sinLeer !== undefined) notifSinLeer(r.sinLeer);   // notificaciones.js
     guardado.guardarJSON(K_TABLERO, TB.datos);
+    // Feli (21/12): quien aprueba las compras, al entrar, ve primero lo que espera su aprobación (una vez por vez que abre la app)
+    if (!TB.yaFiltroAprobar && APP.yo && APP.yo.aprueba && TB.filtros) {
+      TB.yaFiltroAprobar = true;
+      if ((r.tarjetas || []).some(function (t) { return t.aprobacion === 'Esperando'; })) { TB.filtros.aprobar = true; pintarFiltros(); }
+    }
     if (!TB.arrastre) pintarTablero();
     if (TB.abierta && TB.tipo !== 'tarea') { pintarTarjeta(); traerTarjeta(TB.abierta); }   // ej. un comentario nuevo de otro
     precargarMisTarjetas();

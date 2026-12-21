@@ -99,19 +99,20 @@ function htmlCasillero(col, p) {
     return '<td class="cq-cas' + (c.noSePidio ? ' cq-nopedido' : '') + '" data-cq-destino="' + esc(p.linea) + '" data-prov="' + esc(col.proveedor) + '">' + h + '</td>';
   }
   // Paso 5: lo comprado (en cualquier modo) y, al comprar, "Elegir"
-  const elegido = CQ.modo === 'comprar' && CQ.sel[p.linea] === col.proveedor;
+  const elegido = eligiendo() && CQ.sel[p.linea] === col.proveedor;
   if (c.comprado && c.comprado.aEste) h += '<div class="cq-comprado">🛒 Comprado acá</div>';
   else if (c.comprado) h += '<div class="cq-gris">Se compró en ' + esc(c.comprado.proveedor) + '</div>';
-  else if (CQ.modo === 'comprar') {
+  else if (eligiendo()) {
     h += '<button type="button" class="cq-elegir no-imprimir" aria-pressed="' + elegido + '" data-cq-elegir="' + esc(p.linea) + '" data-prov="' + esc(col.proveedor) + '">' +
       (elegido ? '✓ Elegido' : 'Elegir') + '</button>';
   }
   // Feli (4/11): "Elegir este" (fuera de la compra): lo elegido se pinta de verde; el más barato solo se menciona
   else if (!CQ.editar && !q_soloMirar()) h += '<button type="button" class="cq-elegir no-imprimir' + (c.ganador ? ' cq-ganador-b' : '') + '" aria-pressed="' + !!c.ganador + '" data-cq-ganador="' + esc(p.linea) + '" data-prov="' + esc(col.proveedor) + '">' +
     (c.ganador ? '🏆 Elegido' : 'Elegir este') + '</button>';
+  h += htmlAprobCasillero(col, p, c);           // Feli (21/12): "⏳ Esperando aprobación" y, para quien aprueba, Aprobar / No aprobar
   if (c.masBarato) h += '<div class="cq-barato">Más barato</div>';
   if (c.parte > 1) h += '<div class="cq-parte-b">' + esc(nombreParte(c.parte)) + (c.fechaParte ? ' · ' + esc(fechaCorta(c.fechaParte)) : '') + '</div>';
-  const editar = CQ.editar && CQ.modo !== 'comprar';
+  const editar = CQ.editar && !eligiendo();
   // Feli (4/11): "Es otra opción": cuenta una sola (la elegida o la primera cargada)
   const opDatos = ' data-linea="' + esc(p.linea) + '" data-prov="' + esc(col.proveedor) + '"';
   if (c.opciones && editar && !c.comprado) h += '<div class="cq-opciones-t"><button type="button" class="cq-agregar-nota no-imprimir" data-cq-opcion="no"' + opDatos + '>No son opciones</button></div>';
@@ -222,9 +223,9 @@ function pintarCuadroAdentro(q) {
   };
   let h = '<table class="cq-tabla"><thead><tr><th class="cq-fija">' + (q.sinProductos ? 'Presupuesto' : 'Pediste') + '</th>' + cols.map(function (c) {
     return '<th><div class="cq-prov">' + esc(c.nombre) + '</div>' + (c.sinConfirmar ? '<div class="cq-sin">Sin revisar</div>' : '') +
-      (CQ.modo === 'comprar' && !q.sinProductos ? '<button type="button" class="btn-chico cq-todo no-imprimir" data-cq-todo="' + esc(c.proveedor) + '">Elegir todo de ' + esc(c.nombre) + '</button>' : '') +
+      (eligiendo() && !q.sinProductos ? '<button type="button" class="btn-chico cq-todo no-imprimir" data-cq-todo="' + esc(c.proveedor) + '">Elegir todo de ' + esc(c.nombre) + '</button>' : '') +
       // Feli (4/11): "Opción ganadora": elige este proveedor en todo lo que cotizó (otra vez, lo saca)
-      (CQ.modo !== 'comprar' && !CQ.editar && !q.sinProductos && !q_soloMirar() ? '<button type="button" class="btn-chico cq-todo no-imprimir' + (esGanadora(c) ? ' cq-ganador-b' : '') + '" aria-pressed="' + esGanadora(c) + '" data-cq-ganadora="' + esc(c.proveedor) + '">' +
+      (!eligiendo() && !CQ.editar && !q.sinProductos && !q_soloMirar() ? '<button type="button" class="btn-chico cq-todo no-imprimir' + (esGanadora(c) ? ' cq-ganador-b' : '') + '" aria-pressed="' + esGanadora(c) + '" data-cq-ganadora="' + esc(c.proveedor) + '">' +
         (esGanadora(c) ? '🏆 Opción ganadora' : 'Opción ganadora') + '</button>' : '') +
       (c.partes.length > 1 ? '<div class="cq-gris">En ' + c.partes.length + ' partes: ' + c.partes.map(function (e) { return esc(fechaCorta(e.fecha)); }).join(' y ') + '</div>' : '') + '</th>';
   }).join('') + '</tr></thead><tbody>';
@@ -250,7 +251,7 @@ function pintarCuadroAdentro(q) {
   else if (cols.some(function (c) { return c.noPedido.length; })) h += fila('No pedido', function (c) { return renglones(c.noPedido); }, 'cq-pie');
   // Feli (13/11): en "✏️ Editar", un producto cotizado se arrastra a esta fila (o a las de No pedido) y pasa a No pedido, esté o no
   // revisado el presupuesto; sirve también cuando todavía no hay ninguno no pedido
-  if (CQ.editar && CQ.modo !== 'comprar' && !q.sinProductos)
+  if (CQ.editar && !eligiendo() && !q.sinProductos)
     h += '<tr class="cq-pie cq-a-np no-imprimir"><th class="cq-fija cq-rotulo">Pasar a No pedido</th>' + cols.map(function (c) {
       return '<td class="cq-cas cq-np-destino" data-cq-destino="" data-prov="' + esc(c.proveedor) + '"><span class="cq-gris">⬇️ Soltá acá un producto de ' + esc(c.nombre) + ' para pasarlo a No pedido</span></td>';
     }).join('') + '</tr>';
@@ -260,13 +261,19 @@ function pintarCuadroAdentro(q) {
   h += '</tbody></table>';
   if (q.anterior && q.anterior.quien) h += '<p class="cq-gris cq-al-pie no-imprimir">La vez anterior lo armó ' + esc(q.anterior.quien) + ' el ' + esc(fechaHoraCorta(q.anterior.cuando)) + '.</p>';
   // Arriba: el buscador y, para comprar, "Elegir el más barato en cada fila" (o pasar de mirar a comprar)
-  const herramientas = q.sinProductos ? '' : CQ.modo === 'comprar'
+  const herramientas = q.sinProductos ? '' : eligiendo()
     ? '<button type="button" class="btn-chico" id="cq-baratos">Seleccionar lo elegido</button><button type="button" class="btn-chico" id="cq-limpiar">Sacar lo elegido</button>' +
-      '<button type="button" class="btn-chico" id="cq-a-mirar">Dejar de comprar</button>'
+      '<button type="button" class="btn-chico" id="cq-a-mirar">' + (CQ.modo === 'aprobar' ? 'Dejar de pedir aprobación' : 'Dejar de comprar') + '</button>'
     : (q.puedeComprar ? '<button type="button" class="btn-chico si" id="cq-a-comprar">🛒 Realizar la compra</button>' : '') +
+      // Feli (21/12): pedir la aprobación de los productos elegidos (antes, "Mandar a aprobar" en la tarjeta entera)
+      (q.puedeComprar && !q_soloMirar() ? '<button type="button" class="btn-chico" id="cq-a-aprobar">📨 Pedir aprobación</button>' : '') +
       '<button type="button" class="btn-chico" id="cq-editar" aria-pressed="' + CQ.editar + '">' + (CQ.editar ? '✓ Listo' : '✏️ Editar') + '</button>' +
       (CQ.editar ? '<span class="cq-gris">Arrastrá un producto cotizado (⠿) a la fila que corresponde, o tocá su nombre para cambiarlo.</span>' : '');
-  const barra = q.sinProductos ? '' : '<div class="cq-buscar no-imprimir"><input type="search" id="cq-buscar" placeholder="🔍 Buscar un producto (por ejemplo, jabalina)" value="' +
+  // Feli (21/12): a quien aprueba, arriba lo que espera su aprobación
+  const mia = q.esperanMiAprobacion ? '<div class="cq-aprob-aviso no-imprimir">⏳ Tenés <b>' + q.esperanMiAprobacion + ' producto' + (q.esperanMiAprobacion === 1 ? '' : 's') +
+    '</b> esperando tu aprobación (marcados en amarillo). <button type="button" class="btn-chico si" id="cq-aprobar-todo">✅ Aprobar todo</button>' +
+    '<button type="button" class="btn-chico" id="cq-noaprobar-todo">❌ No aprobar todo</button></div>' : '';
+  const barra = q.sinProductos ? mia : mia + '<div class="cq-buscar no-imprimir"><input type="search" id="cq-buscar" placeholder="🔍 Buscar un producto (por ejemplo, jabalina)" value="' +
     esc(CQ.buscar) + '"><span class="cq-gris" id="cq-buscar-n"></span>' + herramientas + '</div>';
   // Feli (23/10): la barra va fija arriba, fuera de lo que se desplaza (si la página es de antes y no tiene el lugar, va como antes)
   if ($('cuadro-herr')) { $('cuadro-herr').innerHTML = barra; $('cuadro-cuerpo').innerHTML = h; }
@@ -282,6 +289,10 @@ function pintarCuadroAdentro(q) {
   if ($('cq-baratos')) $('cq-baratos').addEventListener('click', elegirBaratos);
   if ($('cq-limpiar')) $('cq-limpiar').addEventListener('click', function () { CQ.sel = {}; pintarCuadro(); });
   if ($('cq-a-comprar')) $('cq-a-comprar').addEventListener('click', function () { CQ.modo = 'comprar'; pintarCuadro(); });
+  if ($('cq-a-aprobar')) $('cq-a-aprobar').addEventListener('click', function () { CQ.modo = 'aprobar'; CQ.editar = false; pintarCuadro(); });
+  if ($('cq-aprobar-todo')) $('cq-aprobar-todo').addEventListener('click', function () { decidirEnCuadro([], true); });
+  if ($('cq-noaprobar-todo')) $('cq-noaprobar-todo').addEventListener('click', function () { decidirEnCuadro([], false); });
+  cuerpo.querySelectorAll('[data-cq-aprobar]').forEach(function (x) { x.addEventListener('click', function () { decidirEnCuadro([x.dataset.cqAprobar], x.dataset.si === '1'); }); });
   if ($('cq-a-mirar')) $('cq-a-mirar').addEventListener('click', function () { CQ.modo = 'ver'; pintarCuadro(); });
   if ($('cq-a-comprar')) $('cq-a-comprar').addEventListener('click', function () { CQ.editar = false; });
   if ($('cq-editar')) $('cq-editar').addEventListener('click', function () { CQ.editar = !CQ.editar; pintarCuadro(); });
@@ -447,9 +458,10 @@ function compraElegida() {
 /** La barra de abajo: lo elegido y "Confirmar compra". */
 function pintarBarraCompra() {
   const b = $('cuadro-compra');
-  if (CQ.modo !== 'comprar' || !CQ.datos) { b.hidden = true; return; }
+  if (!eligiendo() || !CQ.datos) { b.hidden = true; return; }
   const g = compraElegida();
   b.hidden = false;
+  if (CQ.modo === 'aprobar') { pintarBarraAprobar(b, g); return; }
   b.innerHTML = '<div class="cq-resumen">' + (g.length ? g.map(function (x) {
       return '<span><b>' + esc(x.col.nombre) + ':</b> ' + x.lineas.length + ' producto' + (x.lineas.length === 1 ? '' : 's') +
         (x.total !== null ? ', ' + esc(plata(Math.round(x.total * 100) / 100, x.moneda)) : '') + '</span>';
@@ -470,13 +482,13 @@ function pintarBarraCompra() {
 /** Feli (13/11): la compra pasa los $400.000 y Luis no la aprobó: se manda a aprobar desde la tarjeta. */
 async function avisarAprobacion(ref, error) {
   const ir = await dialogo({ titulo: 'Hace falta la aprobación', texto: error,
-    botones: [{ texto: 'Volver', valor: null }, { texto: '📨 Mandar a aprobar', clase: 'btn', valor: true }] });
+    botones: [{ texto: 'Volver', valor: null }, { texto: '📨 Pedir aprobación', clase: 'btn', valor: true }] });
   if (!ir) return;
-  cerrarCuadro();
-  if (TB.abierta !== ref) await abrirTarjeta(ref);
-  for (let i = 0; i < 30 && (!TB.detalle || TB.abierta !== ref); i++) await new Promise(function (ok) { setTimeout(ok, 200); });
-  const b = $('tj-aprobar-mandar');
-  if (b && !b.hidden) b.click(); else aviso('Tocá "📨 Mandar a aprobar" en la tarjeta (está en Decisión).');
+  // Feli (21/12): se pide desde el cuadro, con lo que se quería comprar ya elegido
+  if (!CQ.datos || CQ.datos.ref !== ref) await abrirCuadro(ref);
+  CQ.modo = 'aprobar';
+  pintarCuadro();
+  pedirAprobacionCuadro();
 }
 
 /** El mensaje de confirmación para un proveedor: el texto de Ajustes con sus productos (como los escribió él, con lo corregido). */
@@ -827,4 +839,110 @@ async function notaDeCasillero(linea, pid) {
   c.notaCasillero = r.nota ? { texto: r.nota, quien: r.notaDe } : null;
   pintarCuadro();
   aviso(r.nota ? '📝 Nota guardada.' : 'Nota quitada.');
+}
+
+
+/* ---------- Aprobación por producto (Feli, 21/12) ----------
+   "📨 Pedir aprobación": se eligen productos como al comprar y a quien aprueba le llega el WhatsApp con el link. En cada
+   casillero, "⏳ Esperando aprobación" / "✅ Aprobado" / "❌ No aprobado"; quien aprueba decide ahí (o "Aprobar todo"). */
+function eligiendo() { return CQ.modo === 'comprar' || CQ.modo === 'aprobar'; }
+
+function htmlAprobCasillero(col, p, c) {
+  const a = c.aprobacion;
+  if (!a) return '';
+  const cuando = function (iso) { return iso ? ' el ' + fechaCorta(iso) : ''; };
+  if (a.e === 'Esperando') {
+    const mia = a.aprueba === APP.yo.nombre;
+    return '<div class="cq-aprob esperando">⏳ Esperando aprobación' + (mia ? '' : ' de ' + esc(String(a.aprueba).split(' ')[0])) + '</div>' +
+      (mia && !c.comprado ? '<div class="cq-aprob-b no-imprimir"><button type="button" class="btn-chico si" data-cq-aprobar="' + esc(p.linea) + '" data-si="1">✅ Aprobar</button>' +
+                            '<button type="button" class="btn-chico" data-cq-aprobar="' + esc(p.linea) + '" data-si="0">❌ No aprobar</button></div>' : '');
+  }
+  if (a.e === 'Aprobada') return '<div class="cq-aprob si">✅ Aprobado por ' + esc(String(a.decidio).split(' ')[0]) + esc(cuando(a.decidida)) + '</div>';
+  return '<div class="cq-aprob no">❌ No aprobado por ' + esc(String(a.decidio).split(' ')[0]) + esc(cuando(a.decidida)) + (a.motivo ? ': ' + esc(a.motivo) : '') + '</div>';
+}
+
+function pintarBarraAprobar(b, g) {
+  const n = g.reduce(function (x, y) { return x + y.lineas.length; }, 0);
+  b.innerHTML = '<div class="cq-resumen">' + (g.length ? g.map(function (x) {
+      return '<span><b>' + esc(x.col.nombre) + ':</b> ' + x.lineas.length + ' producto' + (x.lineas.length === 1 ? '' : 's') +
+        (x.total !== null ? ', ' + esc(plata(Math.round(x.total * 100) / 100, x.moneda)) : '') + '</span>';
+    }).join('') + '<small class="cq-gris">Precios sin IVA, con las cantidades para este pedido</small>'
+    : '<span class="cq-gris">Elegí qué productos, y de qué proveedor, tiene que aprobar ' + esc(CQ.datos.aprobador || 'Luis') + '.</span>') + '</div>' +
+    '<button type="button" class="btn si" id="cq-pedir-aprob"' + (n ? '' : ' disabled') + '>📨 Pedir aprobación' + (n ? ' (' + n + ')' : '') + '</button>';
+  $('cq-pedir-aprob').addEventListener('click', pedirAprobacionCuadro);
+}
+
+async function pedirAprobacionCuadro() {
+  const q = CQ.datos, g = compraElegida();
+  if (!q || !g.length || CQ.pidiendo) { if (q && !g.length) aviso('Elegí qué productos, y de qué proveedor, tienen que aprobarse.'); return; }
+  const prods = g.map(function (x) {
+    return x.lineas.map(function (l) {
+      const p = q.productos.filter(function (y) { return y.linea === l; })[0] || {}, c = x.col.casilleros[l];
+      return '- ' + (p.cantidad ? p.cantidad + ' · ' : '') + (p.nombre || '') + ' · ' + x.col.nombre + (c && c.total !== null && c.total !== undefined ? ' · ' + plata(Math.round(c.total * 100) / 100, c.moneda) : '');
+    }).join('\n') + (x.total !== null && x.lineas.length > 1 ? '\n  Total ' + x.col.nombre + ': ' + plata(Math.round(x.total * 100) / 100, x.moneda) : '');
+  }).join('\n');
+  const cuerpo = document.createElement('div');
+  cuerpo.className = 'cuerpo';
+  cuerpo.innerHTML = '<label for="ap-msj">Mensaje</label><textarea id="ap-msj" rows="11"></textarea>' +
+    '<p class="nota">Abajo va siempre el link a esta tarjeta. Le llega por WhatsApp a ' + esc(q.aprobador || 'quien aprueba') + '; en el cuadro, estos productos quedan "⏳ Esperando aprobación".</p>';
+  const texto = await dialogo({
+    titulo: '📨 Pedir aprobación', cuerpo: cuerpo,
+    botones: [{ texto: 'Volver', valor: null }, { texto: 'Mandar', clase: 'btn', id: 'dg-ok', valor: function () { return $('ap-msj').value.trim(); } }],
+    alAbrir: function () {
+      const m = $('ap-msj'), ok = $('dg-ok');
+      m.value = 'Necesitamos aprobación de la compra de los siguientes productos (precios sin IVA):\n' + prods + '\n\n' + (q.titulo || '') + (q.sitio ? ' · ' + q.sitio : '');
+      const revisar = function () { ok.disabled = m.value.trim().length < 5; };
+      m.addEventListener('input', revisar);
+      revisar();
+    }
+  });
+  if (!texto) return;
+  const items = [].concat.apply([], g.map(function (x) { return x.lineas.map(function (l) { return { linea: l, proveedor: x.col.proveedor }; }); }));
+  CQ.pidiendo = true;
+  try {
+    const r = await apiLenta('pedirAprobacionProductos', q.ref, { id: 'A' + nuevoId(), texto: texto, items: items });
+    if (!r.ok) { aviso(r.sinConexion ? '📶 Hace falta señal para pedir la aprobación. Probá cuando vuelva.' : r.error, 'bad'); return; }
+    aviso('📨 Listo: se pidió la aprobación de ' + items.length + ' producto' + (items.length === 1 ? '' : 's') + '.');
+    CQ.sel = {}; CQ.modo = 'ver';
+    await actualizarCuadro(q.ref);
+    if (TB.abierta === q.ref) traerTarjeta(q.ref);
+    cargarTablero();
+  } finally { CQ.pidiendo = false; }
+}
+
+/** Quien aprueba: lineas = [] es todo lo que espera su aprobación. */
+async function decidirEnCuadro(lineas, aprobar) {
+  const q = CQ.datos;
+  if (!q || CQ.pidiendo) return;
+  let motivo = '';
+  if (!aprobar) {
+    const cuerpo = document.createElement('div');
+    cuerpo.className = 'cuerpo';
+    cuerpo.innerHTML = '<label for="ap-motivo">¿Por qué no se aprueba' + (lineas.length ? '' : ' (todo lo que espera)') + '?</label><textarea id="ap-motivo" rows="3"></textarea>';
+    motivo = await dialogo({
+      titulo: '❌ No aprobar', cuerpo: cuerpo,
+      botones: [{ texto: 'Volver', valor: null }, { texto: 'No aprobar', clase: 'btn', id: 'dg-ok', valor: function () { return $('ap-motivo').value.trim(); } }],
+      alAbrir: function () {
+        const m = $('ap-motivo'), ok = $('dg-ok');
+        const revisar = function () { ok.disabled = m.value.trim().length < 3; };
+        m.addEventListener('input', revisar);
+        revisar();
+        m.focus();
+      }
+    });
+    if (!motivo) return;
+  } else if (!lineas.length) {
+    const si = await dialogo({ titulo: '✅ Aprobar todo', texto: 'Se aprueban los ' + q.esperanMiAprobacion + ' productos que esperan tu aprobación.',
+                               botones: [{ texto: 'Volver', valor: null }, { texto: 'Aprobar todo', clase: 'btn', valor: true }] });
+    if (!si) return;
+  }
+  CQ.pidiendo = true;
+  try {
+    const r = await api('decidirAprobacionProductos', q.ref, { lineas: lineas, aprobar: aprobar, motivo: motivo });
+    if (!r.ok) { aviso(r.sinConexion ? '📶 Hace falta señal para esto. Probá cuando vuelva.' : r.error, 'bad'); return; }
+    aviso(aprobar ? '✅ Aprobado.' : '❌ Quedó como no aprobado.');
+    await actualizarCuadro(q.ref);
+    if (TB.abierta === q.ref) traerTarjeta(q.ref);
+    cargarTablero();
+  } finally { CQ.pidiendo = false; }
 }
