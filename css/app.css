@@ -1461,3 +1461,15 @@ html .caja.pn-ficha .pn-cab-t h2{font-size:20px;font-weight:700;text-transform:n
 .cq-tabla td.cq-cas:has(.cq-aprob.esperando){background:rgba(224,176,64,.10)}
 .cq-aprob-aviso{background:rgba(224,176,64,.14);border:1px solid rgba(224,176,64,.5);border-radius:10px;padding:8px 12px;margin:0 0 8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 @media print{.cq-aprob{font-size:7.5px!important;color:#000!important}}
+/* Feli (23/12): las listas para elegir (tarjetas, proveedores…) no aplastan sus renglones: las letras se encimaban */
+.opciones>.choice,.opciones>button{flex:0 0 auto}
+.opciones>.choice[data-ref]{display:block;line-height:1.35}
+.opciones>.choice[data-ref] b{display:block;overflow-wrap:anywhere}
+.opciones>.choice[data-ref] small{display:block;margin-top:3px;font-weight:500;color:var(--muted)}
+.opciones>.choice[data-ref] small.pr-asignada{color:#d9a441}
+/* Feli (23/12): "Ya comprado aparte" */
+.producto .aparte{color:#5fbf7a;font-size:13px;font-weight:700;margin-top:4px}
+.producto .aparte span{font-weight:500;color:var(--muted)}
+.producto .aparte-q{font-weight:500;color:var(--fg);overflow-wrap:anywhere}
+#ep-aparte{align-self:flex-start}
+.ep-aparte-b{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}

@@ -22,7 +22,7 @@
 const K_TABLERO = 'compras_tablero';      // lo último que mandó getTablero (para abrir sin señal)
 const K_TARJETAS = 'compras_tarjetas';    // tarjetas abiertas hace poco (para verlas sin señal)
 const OPS_TABLERO = { moverTarjeta: 1, asignarResponsable: 1, marcarEntrega: 1, cancelarPedido: 1, editarPedido: 1 };
-const OPS_PRODUCTO = { tildarProducto: 1, editarProducto: 1, deshacerProducto: 1, agregarProducto: 1, quitarProducto: 1, resolverCambio: 1, reponerProducto: 1 };      // cambios de un producto (Paso 4)
+const OPS_PRODUCTO = { tildarProducto: 1, editarProducto: 1, deshacerProducto: 1, agregarProducto: 1, quitarProducto: 1, resolverCambio: 1, reponerProducto: 1, comprarAparte: 1, deshacerAparte: 1 };      // cambios de un producto (Paso 4)
 const ENTREGA_TEXTO = { Retirar: '🏃 Hay que ir a buscarlo', Envío: '🚚 Nos lo traen' };
 const ENTREGA_CORTO = { Retirar: '🏃 A buscar', Envío: '🚚 Nos lo traen' };
 
@@ -1619,6 +1619,7 @@ function fraseEvento(e, d) {
       case 'Canal': return n ? 'cambió el rubro de ' + prod + ' a ' + n : 'le sacó el rubro a ' + prod;
       case 'Especificación': return 'cambió la especificación de ' + prod + ' a "' + n + '"';
       case 'Cantidad': return 'cambió la cantidad de ' + prod + ' de ' + a + ' a ' + n;
+      case 'Comprado aparte': return n ? 'anotó que ' + prod + ' se compró aparte: ' + n : 'volvió a dejar sin comprar ' + prod + ' (estaba comprado aparte)';   // Feli (23/12)
       case 'Unidad': return 'cambió la unidad de ' + prod + ' de ' + nombreUnidad(a) + ' a ' + nombreUnidad(n);
       case 'Proveedores particulares': return n ? 'mandó ' + prod + ' solo a ' + n : 'le sacó los proveedores particulares (' + a + ') a ' + prod;
       case 'Tarjeta': {
@@ -1794,6 +1795,12 @@ function lineasConCambios(ref, lineas) {
     if (m.fn === 'tildarProducto') { l.tildado = !!m.args[2]; return; }
     if (m.fn === 'quitarProducto') { l.estado = APP.yo.admin ? 'Quitado' : 'Para quitar'; l.propuso = APP.yo.nombre; return; }
     if (m.fn === 'reponerProducto') { l.estado = ''; return; }
+    if (m.fn === 'comprarAparte') {                              // Feli (23/12)
+      const d = m.args[2] || {};
+      l.aparte = Object.assign({ quien: APP.yo.nombre, cuando: new Date().toISOString() }, l.aparte, { donde: d.donde || '', que: d.que || '' });
+      return;
+    }
+    if (m.fn === 'deshacerAparte') { l.aparte = null; return; }
     if (m.fn === 'resolverCambio') {
       if (l.estado === 'Para agregar') l.estado = m.args[2] ? '' : 'Rechazado';
       else if (l.estado === 'Para quitar') l.estado = m.args[2] ? 'Quitado' : '';
@@ -1895,6 +1902,8 @@ function htmlProducto(l, admin, mio, extra) {
     (fuera && e !== 'Quitado' ? '<span class="fuera">Fuera del padrón</span>' : '') +
     (l.espera ? '<span class="espera">' + (APP.enLinea ? 'Guardando…' : '⏳') + '</span>' : '') +
     (nota ? '<div class="cambio">' + nota + '</div>' : '') +
+    (l.aparte && e !== 'Quitado' ? '<div class="aparte">✅ Comprado aparte en ' + esc(l.aparte.donde) + ' <span>· ' + esc(l.aparte.quien) + ', ' + esc(fechaCorta(l.aparte.cuando)) + '</span>' +
+      (l.aparte.que ? '<div class="aparte-q">' + esc(l.aparte.que) + '</div>' : '') + '</div>' : '') +
     (e === 'Quitado' ? '' : sub.map(function (x) { return '<div class="sub">' + x + '</div>'; }).join('')) +
     (fotos && e !== 'Quitado' ? '<div class="fotos">' + fotos + '</div>' : '') +
     (botones ? '<div class="cambio-b">' + botones + '</div>' : '') + htmlIA(l, admin, activo) + (extra || '') + '</div>' +
@@ -2004,6 +2013,15 @@ function productoMandado(m, r) {
       }
     }
     if (r.padron && r.padron.length) TB.datosProd = null;     // el padrón cambió: la lista se trae de nuevo la próxima vez
+    // Feli (23/12): lo comprado aparte puede cerrar el pedido (o reabrirlo al deshacerlo)
+    if (m.fn === 'comprarAparte' || m.fn === 'deshacerAparte') {
+      const t = TB.datos && (TB.datos.tarjetas || []).filter(function (x) { return x.ref === ref; })[0];
+      if (r.columna && (!t || t.columna !== r.columna)) {
+        cargarTablero();
+        if (TB.abierta === ref) traerTarjeta(ref);
+        if (m.fn === 'comprarAparte' && !document.hidden) aviso('Era lo último que faltaba: el pedido pasó a ' + r.columna + '.');
+      }
+    }
     if (!document.hidden) {
       if (m.fn === 'deshacerProducto') aviso('Deshecho: ' + r.deshecho + (r.padron && r.padron.length ? '. En el padrón: ' + r.padron.join('; ') : '') + '.');
       else if (r.padron && r.padron.length) aviso('También quedó en el padrón: ' + r.padron.join('; ') + '.');
@@ -2151,6 +2169,11 @@ async function editarProducto(ref, id, pre) {
         '<select id="ep-unidad" aria-label="Unidad">' + opcionesUnidad(l.unidad) + '</select></div></div></div>' +
     '<div class="campo"><label for="ep-rubro">Rubro</label><select id="ep-rubro"></select><p class="nota" id="ep-rubro-nota" hidden>Con proveedores particulares va sin rubro: el pedido les llega solo a ellos.</p></div>' +
     '<div class="campo"><label for="sp-q">Proveedores particulares (opcional)</label>' + htmlSelectorProv() + '</div>' +
+    // Feli (23/12): lo compramos nosotros en el local
+    (l.compra || l.nuevo ? '' : l.aparte
+      ? '<div class="caja-nuevo"><p class="nota" style="margin:0">✅ Comprado aparte en <b>' + esc(l.aparte.donde) + '</b>' + (l.aparte.que ? ' · ' + esc(l.aparte.que) : '') + '</p>' +
+        '<div class="ep-aparte-b"><button type="button" class="btn2" id="ep-aparte">✏️ Cambiar lo escrito</button><button type="button" class="btn2" id="ep-aparte-no">↩ Volver a dejarlo sin comprar</button></div></div>'
+      : '<button type="button" class="btn2" id="ep-aparte">🛒 Ya comprado aparte</button>') +
     '<button type="button" class="peligro" id="ep-quitar" style="margin-top:0;align-self:flex-start">Quitar este producto del pedido</button>' +
     '<p class="nota"><b>Solo en este pedido:</b> cambia este pedido. <b>También en el padrón:</b> además queda para los pedidos que vengan (nombre, rubro y proveedores; la especificación y la cantidad son de este pedido).</p>';
 
@@ -2214,6 +2237,8 @@ async function editarProducto(ref, id, pre) {
         revisar();
       });
       if (u) $('ep-deshacer').addEventListener('click', function () { if (cerrarDialogoActual) cerrarDialogoActual({ deshacer: true }); });
+      if ($('ep-aparte')) $('ep-aparte').addEventListener('click', function () { if (cerrarDialogoActual) cerrarDialogoActual({ aparte: true }); });
+      if ($('ep-aparte-no')) $('ep-aparte-no').addEventListener('click', function () { if (cerrarDialogoActual) cerrarDialogoActual({ aparteNo: true }); });
       $('ep-quitar').addEventListener('click', function () { if (cerrarDialogoActual) cerrarDialogoActual({ quitar: true }); });
       armarSelectorProv({ provs: provs, proveedores: proveedores, datos: datos, rubro: function () { return sel.value; }, alCambiar: revisar });
       revisar();                       // con lo que propuso la IA ya se puede guardar
@@ -2221,6 +2246,11 @@ async function editarProducto(ref, id, pre) {
   });
   if (!res) return;
   if (res.quitar) return cambioDeProducto(ref, id, 'quitarAdmin');
+  if (res.aparte) return comprarAparteUI(ref, l);
+  if (res.aparteNo) {
+    bandeja.agregar('deshacerAparte', [ref, id], 'volver a dejar sin comprar "' + nombreProducto(l) + '"');
+    return pintarTarjeta();
+  }
   if (res.deshacer) {
     bandeja.agregar('deshacerProducto', [ref, id], 'deshacer el cambio de "' + nombreProducto(l) + '" (' + u.resumen + ')');
     return pintarTarjeta();
@@ -2228,6 +2258,32 @@ async function editarProducto(ref, id, pre) {
   if (!Object.keys(res.c).length && !res.padron) return;          // al padrón sin cambios: agregar un nombre que no estaba (Feli, 21/10)
   bandeja.agregar('editarProducto', [ref, id, res.c, { padron: res.padron }],
                   'cambiar "' + nombreProducto(l) + '"' + (res.padron ? ' (también en el padrón)' : ''));
+  pintarTarjeta();
+}
+
+/** Feli (23/12): "🛒 Ya comprado aparte": dónde lo compramos y qué hicimos con el producto. Con eso deja de esperar una compra. */
+async function comprarAparteUI(ref, l) {
+  const a = l.aparte || {}, cuerpo = document.createElement('div');
+  cuerpo.className = 'cuerpo';
+  cuerpo.innerHTML =
+    '<div class="campo"><label for="ap-donde">¿Dónde lo compraron?</label><input type="text" id="ap-donde" maxlength="120" autocomplete="off" placeholder="Ej.: Ferretería Gasca, en el mostrador"></div>' +
+    '<div class="campo"><label for="ap-que">¿Qué hicieron con el producto? (opcional)</label><textarea id="ap-que" rows="3" maxlength="500" placeholder="Ej.: quedó en el pañol de Candelaria"></textarea></div>' +
+    '<p class="nota">Ya no se cotiza ni se compra desde la app. Si era lo último que faltaba, el pedido pasa a Entregado.</p>';
+  const d = await dialogo({
+    titulo: '🛒 Ya comprado aparte', texto: cantidadConUnidad(l.cantidad, l.unidad) + ' × ' + nombreProducto(l), cuerpo: cuerpo,
+    botones: [{ texto: 'Guardar', clase: 'btn', id: 'ap-ok', valor: function () { return { donde: $('ap-donde').value.trim(), que: $('ap-que').value.trim() }; } },
+              { texto: 'Volver', valor: null }],
+    alAbrir: function () {
+      $('ap-donde').value = a.donde || '';
+      $('ap-que').value = a.que || '';
+      const revisar = function () { $('ap-ok').disabled = $('ap-donde').value.trim().length < 2; };
+      $('ap-donde').addEventListener('input', revisar);
+      revisar();
+      $('ap-donde').focus();
+    }
+  });
+  if (!d) return;
+  bandeja.agregar('comprarAparte', [ref, l.id, d], 'anotar que "' + nombreProducto(l) + '" se compró aparte');
   pintarTarjeta();
 }
 

@@ -75,7 +75,7 @@ function elegirTarjetaYProveedor(tarjetas, todos, otras, provChat) {
   const todas = tarjetas.concat(otras.map(function (t) { return Object.assign({ otra: true, proveedores: [] }, t); }));
   const opcion = function (t) {
     return '<button type="button" class="choice" data-ref="' + esc(t.ref) + '"' + (refs.indexOf(t.ref) !== -1 ? ' aria-current="true"' : '') + '>' +
-      (refs.indexOf(t.ref) !== -1 && todas.length > 1 ? '✓ ' : '') + '<b>' + esc(t.titulo || t.ref) + '</b> <small>· ' +
+      '<b>' + (refs.indexOf(t.ref) !== -1 && todas.length > 1 ? '✓ ' : '') + esc(t.titulo || t.ref) + '</b><small>' +
       esc([t.codigo, t.sitio, t.columna].filter(Boolean).join(' · ')) + '</small>' +
       (t.asignadaPor ? '<small class="pr-asignada">Asignada por ' + esc(t.asignadaPor) + '</small>' : '') + '</button>';
   };
