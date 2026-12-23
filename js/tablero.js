@@ -1253,17 +1253,22 @@ function pintarTarjeta() {
   const prods = $('tj-productos');
   if (d && d.lineas) {
     const todas = lineasConCambios(ref, d.lineas).filter(function (l) { return l.estado !== 'Rechazado' && l.estado !== 'Retirado'; });
-    const ls = todas.filter(vigente);
+    // Feli (23/12): lo que se compró sin haberlo pedido va aparte, abajo (en el pedido original), y no cuenta en "Productos (N)"
+    const extras = trabajo ? [] : todas.filter(function (l) { return l.noPedido && vigente(l); });
+    const pedidas = trabajo ? todas : todas.filter(function (l) { return !(l.noPedido && vigente(l)); });
+    const ls = pedidas.filter(vigente);
     const comprados = ls.filter(function (l) { return l.tildado; }).length;
     const esperan = todas.filter(function (l) { return l.estado === 'Para agregar' || l.estado === 'Para quitar'; }).length;
     $('tj-prod-t').textContent = 'Productos (' + ls.length + ')' + (comprados ? ' · ' + comprados + ' recibido' + (comprados > 1 ? 's' : '') : '') +
       (esperan ? ' · ⏳ ' + esperan + ' para aprobar' : '');
     // Los quitados, abajo de todo
-    const orden = todas.filter(function (l) { return l.estado !== 'Quitado'; }).concat(todas.filter(function (l) { return l.estado === 'Quitado'; }));
+    const orden = pedidas.filter(function (l) { return l.estado !== 'Quitado'; }).concat(pedidas.filter(function (l) { return l.estado === 'Quitado'; }));
     const mio = ((t && t.solicitante) || (p && p.solicitante)) === APP.yo.nombre;
     // En una tarjeta de trabajo, los productos se tildan; se editan en su pedido
     prods.innerHTML = trabajo ? orden.map(function (l) { return htmlProducto(l, false, false); }).join('')
-                              : htmlPorRubro(orden, admin, mio, d.tarjetas || []);
+                              : htmlPorRubro(orden, admin, mio, d.tarjetas || []) +
+                                (extras.length ? '<div class="parte sin-pedir"><div class="parte-h"><b>🛒 ' + (ls.length ? 'Comprado sin haberlo pedido' : 'Lo que se compró') +
+                                  ' (' + extras.length + ')</b></div>' + extras.map(function (l) { return htmlPorRubro([l], admin, mio, d.tarjetas || []); }).join('') + '</div>' : '');
     $('tj-agregar').hidden = !(admin || mio) || !enTb || trabajo;
   } else {
     $('tj-agregar').hidden = true;
@@ -2374,7 +2379,7 @@ function guardarNotasAhora() {
 }
 /** Las notas para leer: un renglón con "---" (o más guiones) es una línea separadora gris (Feli, 19/10). */
 function htmlNotasTarjeta(t) {
-  if (!String(t || '').trim()) return '<span class="notas-vacio">Tocá para escribir: recordatorios, descripciones… (--- en un renglón hace una línea)</span>';
+  if (!String(t || '').trim()) return '<span class="notas-vacio">Tocá para escribir: recordatorios, descripciones…</span>';
   return String(t).split('\n').map(function (l) { return /^\s*-{3,}\s*$/.test(l) ? '<hr>' : esc(l); })
     .join('\n').replace(/\n?<hr>\n?/g, '<hr>');
 }
