@@ -1473,3 +1473,12 @@ html .caja.pn-ficha .pn-cab-t h2{font-size:20px;font-weight:700;text-transform:n
 .producto .aparte-q{font-weight:500;color:var(--fg);overflow-wrap:anywhere}
 #ep-aparte{align-self:flex-start}
 .ep-aparte-b{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+/* Feli (23/12): en "Corregir", cuál de las opciones de un producto cuenta */
+.pr-ed-op{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--muted)}
+.pr-ed-op[hidden]{display:none}
+.pr-ed-op b{color:#5fbf7a}
+.pr-ed-fuera input,.pr-ed-fuera select{opacity:.5}
+.pr-editar input[readonly]{opacity:.75}
+.pr-no-cuenta{opacity:.6}
+.pr-op{font-size:11px;font-weight:700;color:#5fbf7a}
+.pr-no-cuenta .pr-op{color:var(--muted)}

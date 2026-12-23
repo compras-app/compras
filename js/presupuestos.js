@@ -354,7 +354,8 @@ function htmlAntes(r, moneda) {
 /** Un renglón cotizado, como lo pidió Feli: unidades, el producto tal cual, precio unitario y total; abajo, en gris, los avisos. */
 function htmlRenglonPresup(r, moneda, idPresup, editable) {
   const corregido = (r.antes || []).some(function (a) { return a.que !== 'repartido'; });
-  return '<div class="pr-ren' + (r.problema ? ' pr-mal' : '') + '">' + (r.problema ? '⚠️ ' : '') +
+  return '<div class="pr-ren' + (r.problema ? ' pr-mal' : '') + (r.noCuenta ? ' pr-no-cuenta' : '') + '">' + (r.problema ? '⚠️ ' : '') +
+    (r.opcion ? '<span class="pr-op">' + (r.noCuenta ? 'Otra opción, no cuenta' : '✓ Cuenta esta') + '</span> ' : '') +            // Feli (23/12)
     '<span>' + esc([cantTexto(r.cant), r.unidad].filter(String).join(' ')) + '</span> · ' + esc(capital(r.texto)) +
     (r.precio !== null ? ' · ' + esc(plata(r.precio, r.moneda || moneda)) : '') + (r.importe !== null ? ' · <b>' + esc(plata(r.importe, r.moneda || moneda)) + '</b>' : '') +
     (r.contenido && r.contenido !== 1 ? ' <small>(1 ' + esc(r.unidad || 'unidad') + ' = ' + esc(cantTexto(r.contenido)) + ')</small>' : '') +
@@ -461,8 +462,12 @@ function htmlCuerpoPresupuesto(b) {
     .filter(function (x) { return x[1] !== null && x[1] !== undefined; });
   if (b.totalUnico && est !== 'Leyendo') {
     // Feli (4/11): el total es uno solo: la suma de los renglones como quedaron (corregidos, la opción elegida, para este pedido)
-    h += '<div class="pr-totales"><div><span>Total</span><b>' + esc(plata(b.resumen.monto, b.moneda)) + '</b></div>' +
-      '<div class="pr-nota">(' + esc(b.resumen.que) + ')</div></div>';
+    // Feli (23/12): si el presupuesto dice el IVA, el subtotal, el IVA y el total de lo que cuenta (con dos opciones, la elegida)
+    const c = b.cuenta, f = function (t, v) { return v === null || v === undefined ? '' : '<div><span>' + t + '</span><span>' + esc(plata(v, b.moneda)) + '</span></div>'; };
+    h += c ? '<div class="pr-totales">' + f('Subtotal', c.subtotal) + f('Descuento', c.descuento) + f('IVA ' + String(c.pct).replace('.', ',') + ' %', c.iva) + f('Otros impuestos', c.otros) +
+        '<div><span>Total</span><b>' + esc(plata(c.total, b.moneda)) + '</b></div>' + (c.adentro ? '<div class="pr-nota">Los precios de los productos ya traen el IVA adentro.</div>' : '') +
+        (b.sinContar && b.total !== null ? '<div class="pr-nota">Es lo de la opción elegida. El presupuesto entero, con todas las opciones, dice: Total ' + esc(plata(b.total, b.moneda)) + '.</div>' : '') + '</div>'
+      : '<div class="pr-totales"><div><span>Total</span><b>' + esc(plata(b.resumen.monto, b.moneda)) + '</b></div><div class="pr-nota">(' + esc(b.resumen.que) + ')</div></div>';
   } else if (tot.length) {
     h += '<div class="pr-totales">' + tot.map(function (x) { return '<div><span>' + x[0] + '</span><b>' + esc(plata(x[1], b.moneda)) + '</b></div>'; }).join('') +
       '<div class="pr-nota">' + iva + '</div></div>';
@@ -737,6 +742,7 @@ async function corregirPresupuestoUI(b) {
     return '<div class="pr-ed" data-id="' + esc(r.id || '') + '">' +
       '<div class="pr-ed-n">' + (r.n ? 'Renglón ' + r.n : 'Renglón nuevo') + (r.otras && r.otras.length && !r.linea ? ' <small>(de ' + esc(r.otras.join(' y ')) + ')</small>' : '') + '<label class="pr-ed-q"><input type="checkbox" data-c="quitar"> Quitar</label></div>' +
       '<label>Producto que pedimos<select data-c="linea" data-ini="' + esc(r.linea || '') + '">' + opciones + '</select></label>' +
+      '<div class="pr-ed-op" hidden></div>' +
       '<label>Cómo lo escribió<input data-c="texto" value="' + esc(r.texto || '') + '" data-ini="' + esc(r.texto || '') + '" placeholder="Vacío: va como lo pedimos"></label>' +
       '<div class="pr-ed-g pr-ed-3">' + campo('cant', 'Cantidad', cantVista(r)) + campo('precio', 'Precio unitario', r.precio) + campo('importe', 'Precio total', importeVista(r)) + '</div></div>';
   };
@@ -753,7 +759,7 @@ async function corregirPresupuestoUI(b) {
     '<h4>Totales</h4><div class="pr-ed-g pr-ed-tot">' + tot('subtotal', 'Subtotal', b.subtotal) + tot('descuento', 'Descuento ($)', desc0) +
     tot('ivaPct', 'IVA (%)', pct0, '<small class="pr-ed-iva" id="pr-ed-iva"></small>') + tot('total', 'Total', b.total) + '</div>' +
     (otros ? '<p class="nota">Otros impuestos: ' + esc(plata(otros, b.moneda)) + ' (entran en el total).</p>' : '') +
-    '<p class="nota pr-ed-sub">El total es el subtotal menos el descuento, más el IVA. Si cambiás el total, se recalcula el subtotal.</p>' +
+    '<p class="nota pr-ed-sub" id="pr-ed-sub"></p>' +
     '<label>Flete y otros cargos (aparte: no entra en el total)<input data-t="cargos" inputmode="decimal" value="' + esc(numEnInput(b.cargos || null)) + '"></label>' +
     '<label>¿Los precios tienen IVA?<select data-k="conIva"><option value="">Sin dato</option><option value="si">Con IVA</option><option value="no">Sin IVA</option></select></label>' +
     '<h4>Condiciones</h4>' + cond.map(function (x) { return '<label>' + x[1] + '<input data-k="' + x[0] + '" value="' + esc(x[2] || '') + '"></label>'; }).join('');
@@ -762,52 +768,127 @@ async function corregirPresupuestoUI(b) {
   cuerpo.querySelector('[data-k="conIva"]').value = b.conIva === 'si' || b.conIva === 'no' ? b.conIva : '';
   const T = function (k) { return cuerpo.querySelector('[data-t="' + k + '"]'); };
   const r2 = function (n) { return Math.round(n * 100) / 100; };
-  // El IVA en plata: el % sobre (subtotal − descuento); si no se pudo sacar el % (sin subtotal) y no se tocó, el que leyó la app
+  // Feli (23/12): `doc` son los totales de todo el presupuesto (lo que se guarda); en la pantalla se ven los de lo que cuenta: con dos
+  // opciones de un producto, solo la elegida (OP = {producto: {si, el}}; la misma elección que en el cuadro comparativo)
+  const filasEd = function () { return Array.prototype.slice.call(cuerpo.querySelectorAll('.pr-ed')); };
+  const F = function (el, c) { return el.querySelector('[data-c="' + c + '"]'); };
+  const doc = { sub: b.subtotal === undefined ? null : b.subtotal, desc: desc0, pct: pct0, tot: b.total === undefined ? null : b.total };
+  const selIva = cuerpo.querySelector('[data-k="conIva"]'), OP = {};
   let ivaTocado = false;
-  const ivaMonto = function () {
-    const pct = numDeInput(T('ivaPct').value), sub = numDeInput(T('subtotal').value), d = Math.abs(numDeInput(T('descuento').value) || 0);
-    if (pct === null) return ivaTocado || pct0 !== null ? null : (b.iva === undefined ? null : b.iva);
-    return sub === null ? null : r2((sub - d) * pct / 100);
+  b.renglones.forEach(function (x, k) { if (x.opcion && x.linea && !x.noCuenta) OP[x.linea] = { si: true, el: filasEd()[k] }; });
+  const opInicial = {};
+  Object.keys(OP).forEach(function (l) { opInicial[l] = OP[l].el; });
+  const vivas = function () { return filasEd().filter(function (el) { return !F(el, 'quitar').checked; }); };
+  const delGrupo = function (l) { return l ? vivas().filter(function (el) { return F(el, 'linea').value === l; }) : []; };
+  const elegida = function (l) {                                    // el renglón que cuenta, si ese producto tiene opciones
+    const g = delGrupo(l), o = OP[l];
+    return o && o.si && g.length > 1 ? (g.indexOf(o.el) !== -1 ? o.el : g[0]) : null;
   };
-  // Con cuerpo.querySelector: la primera vez la ventanita todavía no está en la página
-  const mostrarIva = function () { const m = ivaMonto(); cuerpo.querySelector('#pr-ed-iva').textContent = m === null ? '' : '= ' + plata(m, b.moneda); };
-  const rehacerTotal = function () {
-    const sub = numDeInput(T('subtotal').value);
-    if (sub !== null) T('total').value = numParaInput(sub - Math.abs(numDeInput(T('descuento').value) || 0) + (ivaMonto() || 0) + otros);
-    mostrarIva();
+  const hayOpciones = function () { return vivas().some(function (el) { return elegida(F(el, 'linea').value); }); };
+  const suma = function (els) { return r2(els.reduce(function (x, el) { return x + (numDeInput(F(el, 'importe').value) || 0); }, 0)); };
+  // Lo que cuenta (como en la tarjeta): sin las otras opciones y, si la tarjeta tiene productos, sin lo no pedido
+  const cuentan = function () {
+    return vivas().filter(function (el) { const l = F(el, 'linea').value, e = elegida(l); return e ? e === el : !!l || !prods.length; });
   };
-  const rehacerSubtotal = function () {
-    const tot = numDeInput(T('total').value), pct = numDeInput(T('ivaPct').value) || 0, d = Math.abs(numDeInput(T('descuento').value) || 0);
-    if (tot !== null) T('subtotal').value = numParaInput((tot - otros) / (1 + pct / 100) + d);
-    mostrarIva();
+  // El IVA en plata: el % sobre (subtotal − descuento); si no se pudo sacar el % (sin subtotal) y no se tocó, el que leyó la app
+  const ivaDoc = function () {
+    if (doc.pct === null) return ivaTocado || pct0 !== null ? null : (b.iva === undefined ? null : b.iva);
+    return doc.sub === null ? null : r2((doc.sub - (doc.desc || 0)) * doc.pct / 100);
   };
-  // El subtotal sigue a la suma de los renglones, si ya la seguía (o estaba vacío): si no, queda lo que dice el presupuesto
-  const sumaFilas = function () {
-    let s = 0;
-    cuerpo.querySelectorAll('.pr-ed').forEach(function (el) { if (!el.querySelector('[data-c="quitar"]').checked) s += numDeInput(el.querySelector('[data-c="importe"]').value) || 0; });
-    return r2(s);
-  };
-  let sumaAntes = sumaFilas();
+  const desdeSubtotal = function () { if (doc.sub !== null) doc.tot = r2(doc.sub - (doc.desc || 0) + (ivaDoc() || 0) + otros); };
+  const desdeTotal = function () { if (doc.tot !== null) doc.sub = r2((doc.tot - otros) / (1 + (doc.pct || 0) / 100) + (doc.desc || 0)); };
+  // ¿Qué suman los renglones: el subtotal (precios sin IVA) o el total (el IVA está adentro)? Ese número los sigue al corregirlos
+  const cerca = function (x, y) { return x !== null && Math.abs(x - y) <= 1; };
+  const sumaDe = function (s) { return doc.sub === null && doc.tot === null || cerca(doc.sub, s) ? 'sub' : cerca(doc.tot, s) ? 'tot' : ''; };
+  let sumaAntes = suma(vivas());
   const seguirSuma = function () {
-    const s = sumaFilas(), sub = numDeInput(T('subtotal').value);
-    if (sub === null || Math.abs(sub - sumaAntes) < 0.01) { T('subtotal').value = numParaInput(s); rehacerTotal(); }
+    const s = suma(vivas()), m = sumaDe(sumaAntes);
+    if (s !== sumaAntes) {
+      if (m === 'sub') { doc.sub = s; desdeSubtotal(); } else if (m === 'tot') { doc.tot = s; desdeTotal(); }
+    }
     sumaAntes = s;
   };
+  const conIvaAdentro = function () { return selIva.value ? selIva.value === 'si' : sumaDe(sumaAntes) === 'tot'; };
+  const vista = function () {
+    if (!hayOpciones()) return { sub: doc.sub, desc: doc.desc, tot: doc.tot, iva: ivaDoc() };
+    const s = suma(cuentan()), parte = sumaAntes ? s / sumaAntes : 1, p = (doc.pct || 0) / 100;
+    const v = { desc: doc.desc === null ? null : r2(doc.desc * parte), parte: parte }, ot = r2(otros * parte);
+    if (conIvaAdentro()) { v.tot = s; const g = (s - ot) / (1 + p); v.iva = r2(g * p); v.sub = r2(s - ot - v.iva + (v.desc || 0)); }
+    else { v.sub = s; v.iva = r2((s - (v.desc || 0)) * p); v.tot = r2(s - (v.desc || 0) + v.iva + ot); }
+    if (doc.pct === null) v.iva = null;
+    return v;
+  };
+  const pintarTotales = function (menos) {
+    const v = vista(), op = hayOpciones(), poner = function (k, x) { if (T(k) !== menos) T(k).value = numParaInput(x); };
+    poner('subtotal', v.sub); poner('descuento', v.desc); poner('ivaPct', doc.pct); poner('total', v.tot);
+    ['subtotal', 'total'].forEach(function (k) { T(k).readOnly = op; });
+    cuerpo.querySelector('#pr-ed-iva').textContent = v.iva === null ? '' : '= ' + plata(v.iva, b.moneda);
+    cuerpo.querySelector('#pr-ed-sub').textContent = op
+      ? 'Son los de la opción elegida' + (conIvaAdentro() ? ': los precios ya traen el IVA, así que la suma es el total.' : ': el subtotal es la suma y se le agrega el IVA.') +
+        (doc.tot !== null ? ' El presupuesto entero, con todas las opciones, dice: Total ' + plata(doc.tot, b.moneda) + '.' : '')
+      : 'El total es el subtotal menos el descuento, más el IVA. Si cambiás el total, se recalcula el subtotal.';
+  };
+  // Debajo del producto, cuando dos renglones son del mismo: ¿son opciones?, y cuál cuenta
+  const pintarOpciones = function () {
+    filasEd().forEach(function (el) {
+      const caja = el.querySelector('.pr-ed-op'), l = F(el, 'linea').value, g = delGrupo(l), e = elegida(l);
+      caja.hidden = g.length < 2 || g.indexOf(el) === -1;
+      el.classList.toggle('pr-ed-fuera', !!e && e !== el && !caja.hidden);
+      if (caja.hidden) { caja.innerHTML = ''; return; }
+      caja.innerHTML = e
+        ? (e === el ? '<b>✓ Cuenta esta opción</b>' : '<span>No cuenta</span><button type="button" class="btn-chico" data-op="elegir">Elegir esta opción</button>') +
+          (g[0] === el ? '<button type="button" class="btn-chico" data-op="no">No son opciones</button>' : '')
+        : '<span>Hay ' + g.length + ' renglones de este producto: se suman.</span>' + (g[0] === el ? '<button type="button" class="btn-chico" data-op="si">Son opciones: cuenta una sola</button>' : '');
+    });
+  };
+  cuerpo.addEventListener('click', function (e) {
+    const x = e.target.closest('[data-op]');
+    if (!x) return;
+    const el = x.closest('.pr-ed'), l = F(el, 'linea').value;
+    OP[l] = x.dataset.op === 'no' ? { si: false } : { si: true, el: el };
+    pintarOpciones();
+    pintarTotales();
+  });
   cuerpo.addEventListener('input', function (e) {
     const x = e.target, ren = x.closest('.pr-ed');
     if (ren && /^(cant|precio|importe)$/.test(x.dataset.c)) {
-      const q = ren.querySelector('[data-c="cant"]'), p = ren.querySelector('[data-c="precio"]'), i = ren.querySelector('[data-c="importe"]');
+      const q = F(ren, 'cant'), p = F(ren, 'precio'), i = F(ren, 'importe');
       const nq = numDeInput(q.value), np = numDeInput(p.value), ni = numDeInput(i.value);
       if (x === i) { if (nq && ni !== null) p.value = numParaInput(ni / nq, 4); }
       else if (nq !== null && np !== null) i.value = numParaInput(nq * np);
       else if (x === q && nq && ni !== null) p.value = numParaInput(ni / nq, 4);
       seguirSuma();
-    } else if (x.dataset.t === 'total') rehacerSubtotal();
-    else if (x.dataset.t === 'ivaPct') { ivaTocado = true; rehacerTotal(); }
-    else if (x.dataset.t === 'subtotal' || x.dataset.t === 'descuento') rehacerTotal();
+      pintarTotales();
+      return;
+    }
+    const k = x.dataset.t, n = numDeInput(x.value);
+    if (!k || k === 'cargos') return;
+    if (k === 'subtotal') { doc.sub = n; desdeSubtotal(); }
+    else if (k === 'total') { doc.tot = n; desdeTotal(); }
+    else {
+      const m = sumaDe(sumaAntes);                                  // con el IVA adentro, el total queda y se rehace el subtotal
+      if (k === 'ivaPct') { doc.pct = n; ivaTocado = true; }
+      else { const v = vista(); doc.desc = n === null ? null : r2(Math.abs(n) / (v.parte || 1)); }
+      if (m === 'tot' && doc.tot !== null) desdeTotal(); else desdeSubtotal();
+    }
+    pintarTotales(x);
   });
-  cuerpo.addEventListener('change', function (e) { if (e.target.dataset.c === 'quitar') seguirSuma(); });
-  mostrarIva();
+  cuerpo.addEventListener('change', function (e) {
+    const x = e.target;
+    if (x.dataset.c === 'quitar' || x.dataset.c === 'linea') { seguirSuma(); pintarOpciones(); pintarTotales(); }
+    if (x === selIva && x.value) {                                  // la suma de los renglones pasa a ser el total, o el subtotal
+      const m = sumaDe(sumaAntes);
+      if (x.value === 'si' && m === 'sub' && doc.pct) { doc.tot = sumaAntes; desdeTotal(); }
+      else if (x.value === 'no' && m === 'tot') { doc.sub = sumaAntes; desdeSubtotal(); }
+      pintarTotales();
+    }
+  });
+  pintarOpciones();
+  if (hayOpciones()) pintarTotales();
+  else {
+    cuerpo.querySelector('#pr-ed-sub').textContent = 'El total es el subtotal menos el descuento, más el IVA. Si cambiás el total, se recalcula el subtotal.';
+    if (ivaDoc() !== null) cuerpo.querySelector('#pr-ed-iva').textContent = '= ' + plata(ivaDoc(), b.moneda);
+  }
   cuerpo.querySelector('#pr-ed-mas').addEventListener('click', function () {
     $('pr-ed-filas').insertAdjacentHTML('beforeend', fila(null));
   });
@@ -822,17 +903,24 @@ async function corregirPresupuestoUI(b) {
                       precio: v('precio'), importe: v('importe'), quitar: v('quitar') };
       if (!id && !nuevo.quitar && !nuevo.texto && !nuevo.importe && !nuevo.precio) return;   // renglón nuevo vacío
       if (!nuevo.texto && nuevo.linea) nuevo.texto = nombreDe(nuevo.linea);                 // Feli (4/11): como lo pedimos
+      if (!id && !nuevo.quitar && elegida(nuevo.linea) === el) nuevo.elegida = true;
       if (ant && !nuevo.quitar && nuevo.texto === (ant.texto || '') &&
           ['linea', 'cant', 'precio', 'importe'].every(function (c) { return v(c) === inp(c).dataset.ini; })) return;   // sin cambios
       cambios.renglones.push(nuevo);
     });
     // Los totales: lo que cambió (a mano o por las cuentas). El IVA se guarda en plata
     const igual = function (a, c) { return a === null || a === undefined ? c === null || c === undefined : c !== null && c !== undefined && Math.abs(a - c) < 0.005; };
-    const fin = { subtotal: numDeInput(T('subtotal').value), descuento: numDeInput(T('descuento').value), iva: ivaMonto(),
-                  cargos: numDeInput(T('cargos').value), total: numDeInput(T('total').value) };
+    const fin = { subtotal: doc.sub, descuento: doc.desc, iva: ivaDoc(), cargos: numDeInput(T('cargos').value), total: doc.tot };
     const ini = { subtotal: b.subtotal, descuento: desc0, iva: b.iva, cargos: b.cargos || null, total: b.total };
     Object.keys(fin).forEach(function (k) { if (!igual(ini[k], fin[k])) cambios.totales[k] = numParaInput(fin[k]); });
     cond.concat([['conIva', '', b.conIva]]).forEach(function (x) { const v = cuerpo.querySelector('[data-k="' + x[0] + '"]').value.trim(); if (v !== (x[2] || '')) cambios.condiciones[x[0]] = v; });
+    // Feli (23/12): qué opción cuenta
+    const ops = Object.keys(OP).filter(function (l) { return l && delGrupo(l).length > 1; }).map(function (l) {
+      const e = elegida(l);
+      if (!e) return opInicial[l] ? { linea: l, si: false } : null;
+      return e === opInicial[l] ? null : { linea: l, si: true, elegida: e.dataset.id || 'nueva' };
+    }).filter(Boolean);
+    if (ops.length) cambios.opciones = ops;
     if (!Object.keys(cambios.totales).length) delete cambios.totales;
     if (!Object.keys(cambios.condiciones).length) delete cambios.condiciones;
     return cambios;
@@ -840,7 +928,7 @@ async function corregirPresupuestoUI(b) {
   const cambios = await dialogo({ titulo: '✏️ Corregir · ' + b.nombre, cuerpo: cuerpo,
                                   botones: [{ texto: 'Volver', valor: null }, { texto: 'Guardar', clase: 'btn', valor: leer }] });
   if (!cambios) return;
-  if (!cambios.renglones.length && !cambios.totales && !cambios.condiciones) return aviso('No cambiaste nada.');
+  if (!cambios.renglones.length && !cambios.totales && !cambios.condiciones && !cambios.opciones) return aviso('No cambiaste nada.');
   aviso('Guardando…');
   const r = await api('corregirPresupuesto', b.id, cambios);
   if (!r.ok) return aviso(r.sinConexion ? '📶 Hace falta señal para guardar. Probá cuando vuelva.' : r.error, 'bad');
