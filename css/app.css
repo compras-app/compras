@@ -1482,3 +1482,8 @@ html .caja.pn-ficha .pn-cab-t h2{font-size:20px;font-weight:700;text-transform:n
 .pr-no-cuenta{opacity:.6}
 .pr-op{font-size:11px;font-weight:700;color:#5fbf7a}
 .pr-no-cuenta .pr-op{color:var(--muted)}
+/* Feli (23/12): subtotal, IVA y total de la orden, antes de comprar */
+.cq-cuenta{margin-top:8px;font-size:14px}
+.cq-cuenta>div{display:flex;justify-content:space-between;gap:10px;padding:2px 0}
+.cq-cuenta p{margin:6px 0 0;font-size:13px}
+.cq-cuenta-ojo{color:#d9a441}

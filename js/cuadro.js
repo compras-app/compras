@@ -455,6 +455,38 @@ function compraElegida() {
   }).filter(function (g) { return g.lineas.length; });
 }
 
+/**
+ * Feli (23/12): el subtotal, el IVA y el total con los que sale la orden, antes de comprar. La misma cuenta que hace el servidor
+ * para el PDF (datosOrdenProveedor_): el IVA es el que dice el presupuesto, en la proporción de lo que se compra.
+ */
+function cuentaDeCompra(g, op, conIva) {
+  if (g.total === null || (conIva !== 'si' && conIva !== 'no')) return null;
+  const r2 = function (n) { return Math.round(n * 100) / 100; }, total = r2(g.total), rs = [];
+  g.lineas.forEach(function (l) { g.col.casilleros[l].renglones.forEach(function (r) { if (r.elegida !== false) rs.push(r); }); });
+  const datos = rs.map(function (r) { return r.presupuesto; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; })
+    .map(function (id) { return op && op.iva && op.iva[id]; }).filter(Boolean);
+  const conDato = datos.filter(function (d) { return d.parte !== null; })[0];
+  if (conIva === 'si') {
+    const con = datos.filter(function (d) { return d.parte > 0; })[0], tasa = (con || datos[0] || {}).tasa || 21;
+    const sub = r2(rs.reduce(function (s, r) { return s + r2((r.importe || 0) / (1 + tasa / 100)); }, 0));
+    return { subtotal: sub, iva: r2(total - sub), total: total, tasa: tasa, supuesta: !con };
+  }
+  if (!conDato) return { subtotal: total, iva: null, total: null };
+  const pct = conDato.parte * 100, iva = r2(total * conDato.parte);
+  return { subtotal: total, iva: iva, total: r2(total + iva), tasa: [0, 10.5, 21, 27].filter(function (t) { return Math.abs(t - pct) < 0.6; })[0] };
+}
+
+function htmlCuentaCompra(g, op, conIva) {
+  const c = cuentaDeCompra(g, op, conIva);
+  if (!c) return '';
+  const f = function (t, v, fuerte) { return '<div><span>' + t + '</span>' + (fuerte ? '<b>' : '<span>') + esc(plata(v, g.moneda)) + (fuerte ? '</b>' : '</span>') + '</div>'; };
+  if (c.iva === null) return f('Subtotal (sin IVA)', c.subtotal, true) +
+    '<p class="cq-cuenta-ojo">⚠️ El presupuesto no dice el IVA: la orden sale solo con el precio sin IVA. Si querés que lo sume, tocá "Volver" y cargalo en "✏️ Corregir" del presupuesto.</p>';
+  return f('Subtotal (sin IVA)', c.subtotal) + f('IVA' + (c.tasa === undefined ? '' : ' ' + String(c.tasa).replace('.', ',') + ' %'), c.iva) + f('Total de la orden', c.total, true) +
+    (c.supuesta ? '<p class="cq-cuenta-ojo">⚠️ El presupuesto no dice cuánto IVA trae: se toma 21 %.</p>' : '') +
+    (c.tasa === undefined ? '<p class="nota">El presupuesto mezcla productos con distinto IVA: es el promedio.</p>' : '');
+}
+
 /** La barra de abajo: lo elegido y "Confirmar compra". */
 function pintarBarraCompra() {
   const b = $('cuadro-compra');
@@ -602,8 +634,8 @@ async function confirmarCompra(aMano) {
         // Feli (29/10): observaciones del presupuesto que van en la orden de compra (se dejan las que sirvan)
         (conOrden ? '<label for="cq-iva" style="margin-top:10px;display:block">Los precios del presupuesto son' +
                     (ivaP ? ' <small class="nota">(lo dice el presupuesto; si está mal, cambialo en el presupuesto)</small>' : ' <small class="nota">(el presupuesto no lo dice: elegilo para que la orden salga bien)</small>') + '</label>' +
-                    '<select id="cq-iva"><option value="">Elegí…</option><option value="no">Sin IVA (la orden suma el IVA)</option>' +
-                    '<option value="si">Con IVA (la orden dice "IVA incluido")</option></select>' : '') +
+                    '<select id="cq-iva"><option value="">Elegí…</option><option value="no">Sin IVA (se agrega en la orden)</option>' +
+                    '<option value="si">Con IVA (ya está adentro del precio)</option></select><div id="cq-cuenta" class="cq-cuenta"></div>' : '') +
         (conOrden ? '<label for="cq-obs" style="margin-top:10px;display:block">Observaciones en la orden de compra <small class="nota">(opcional; vienen las del presupuesto: dejá las que sirvan)</small></label>' +
                     '<textarea id="cq-obs" rows="4" maxlength="1500">' + esc((op && op.observaciones) || '') + '</textarea>' : ''));
       const texto = await dialogo({ titulo: 'Comprarle a ' + g.col.nombre + (grupos.length > 1 ? ' (' + (i + 1) + ' de ' + grupos.length + ')' : ''), cuerpo: cuerpo,
@@ -612,7 +644,7 @@ async function confirmarCompra(aMano) {
           if (!sel) return;
           sel.value = ivaP;
           sel.disabled = !!ivaP;          // Feli (21/12): si el presupuesto lo dice, no se elige lo contrario
-          const revisar = function () { $('dg-comprar').disabled = !sel.value; };
+          const revisar = function () { $('dg-comprar').disabled = !sel.value; $('cq-cuenta').innerHTML = htmlCuentaCompra(g, op, sel.value); };
           sel.addEventListener('change', revisar);
           revisar();
         },
