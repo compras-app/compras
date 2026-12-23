@@ -1171,7 +1171,7 @@ pantalla('cfacturas', { titulo: 'Documentos', tab: 'cfacturas', alMostrar: mostr
 pantalla('cmails', { titulo: 'Mails e impresora', tab: 'cajustes', alMostrar: mostrarMails });
 const MF = { datos: null, cargando: false, textos: {}, abiertos: {}, docs: {}, verMail: {}, sec: 'facturas', ordenes: null, ordAbiertas: {} };
 // Feli (18/11): las notas de débito aparte, a la derecha de las de crédito
-const SECCIONES_DOC = [{ k: 'facturas', t: 'Facturas' }, { k: 'remitos', t: 'Remitos' }, { k: 'notas', t: 'Notas de crédito' }, { k: 'notasd', t: 'Notas de débito' }, { k: 'otros', t: 'Otros' }, { k: 'ordenes', t: '🛒 Órdenes de compra' }];   // Feli (20/11)
+const SECCIONES_DOC = [{ k: 'facturas', t: 'Facturas' }, { k: 'remitos', t: 'Remitos' }, { k: 'notas', t: 'Notas de crédito' }, { k: 'notasd', t: 'Notas de débito' }, { k: 'otros', t: 'Otros' }, { k: 'eliminados', t: '🗑 Eliminados' }, { k: 'ordenes', t: '🛒 Órdenes de compra' }];   // Feli (20/11)
 const NOMBRE_COL_FC = { entrantes: 'Entrantes', controlando: 'Controlando', aprobacion: 'Esperando aprobación', lista: 'Lista para cargar', finalizado: 'Finalizado', historial: 'Historial' };
 
 function notaMF(t) { notaAd('mf-nota', t); notaAd('md-nota', t); }
@@ -1263,7 +1263,9 @@ function pintarMails() {
   $('md-problemas').hidden = !pr.length;
   $('md-problemas').innerHTML = pr.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('');
   const docs = d ? d.docs || [] : [];
-  $('md-secs').innerHTML = SECCIONES_DOC.map(function (x) {
+  $('md-secs').innerHTML = SECCIONES_DOC.filter(function (x) {        // Eliminados, solo si hay alguno (Feli, 23/12)
+    return x.k !== 'eliminados' || MF.sec === x.k || docs.some(function (y) { return y.seccion === x.k; });
+  }).map(function (x) {
     const n = x.k === 'ordenes' ? (MF.ordenes ? MF.ordenes.length : '') : docs.filter(function (y) { return y.seccion === x.k; }).length;
     return '<button type="button" class="md-sec' + (MF.sec === x.k ? ' activa' : '') + '" data-sec="' + x.k + '" aria-pressed="' + (MF.sec === x.k) + '">' + esc(x.t) +
            ' <span class="n">' + n + '</span></button>';
@@ -1304,6 +1306,7 @@ function tituloDoc(d) {
   return (ICONO_PAPEL[d.papel] || '📄') + ' ' + (d.papel || 'Documento') + ' · ' + (d.nombre || '');
 }
 function htmlLugarDoc(d) {
+  if (d.eliminado) return '<p class="md-lugar">🗑 Eliminado por ' + esc(d.eliminado.quien) + ' el ' + esc(horaCorta(d.eliminado.cuando)) + '</p>';
   if (d.enCompra) return '<p class="md-lugar">🛒 ' + (d.enCompra.orden ? 'Adjuntada a la orden de compra <button type="button" class="link-gris md-oc-link" data-irorden="' + esc(d.enCompra.id) + '">' + esc(d.enCompra.orden) + '</button>' : 'Adjuntada a una compra sin orden de compra') +
                          ': <b>' + esc(d.enCompra.titulo || d.enCompra.id) + '</b> (tablero de Pedidos)' + (d.enCompra.cargada ? ' · ✅ cargada en Albor' : '') + '</p>';
   if (d.enFacturas) {
@@ -1318,6 +1321,7 @@ function htmlLecturaDoc(d) {
   if (!d.papel) return d.error ? '<p class="mf-mal">⚠️ No se pudo leer: ' + esc(d.error) + '</p>' : d.estado ? '<p class="mf-mal">⚠️ ' + esc(d.estado) + '</p>' : '<p class="nota">Todavía no se leyó.</p>';
   const f = d.factura;
   let h = '<div class="md-lec">';
+  if (d.quedo) h += '<p class="nota">📑 Llegó más de una vez. ' + esc(d.quedo) + '</p>';
   (d.avisos || []).forEach(function (x) { h += '<p class="mf-aviso">⚠️ ' + esc(x) + '</p>'; });
   if (f) {
     h += '<p>' + [f.fecha ? 'Fecha ' + esc(f.fecha) : '', f.total !== null && f.total !== undefined ? 'Total <b>' + esc(dinero(f.total, f.moneda)) + '</b>' : '',
@@ -1409,13 +1413,28 @@ async function corregirDocUI(id, despues) {
 }
 /** Feli (18/11): si la IA lo leyó mal, "🔁 Leer de nuevo"; si se equivocó de papel, "Es otro documento…" (factura, remito…). */
 function htmlArreglarDoc(d) {
-  if (d.noSePudo || d.leyendo || d.estado === 'Muy grande') return '';
-  const pegado = d.compra && d.compra.estado === 'adjuntada';
+  if (d.eliminado) return '<div class="md-arreglar"><button type="button" class="btn2" data-recuperar="' + esc(d.id) + '">↩️ Recuperar</button></div>';
+  if (d.noSePudo || d.leyendo) return '';
+  const pegado = d.compra && d.compra.estado === 'adjuntada', cargada = d.tablero && d.tablero.albor && d.tablero.albor.estado === 'Cargada',
+        borrar = pegado || cargada ? '' : '<button type="button" class="link-gris" data-eliminar="' + esc(d.id) + '">🗑 Eliminar</button>';
+  if (d.estado === 'Muy grande') return borrar ? '<div class="md-arreglar">' + borrar + '</div>' : '';
   return '<div class="md-arreglar">' + (d.papelAMano ? '<span class="nota">✋ ' + esc(d.papel) + ' (lo dijo ' + esc(d.papelAMano) + ')</span>' : '') +
     (pegado ? '<span class="nota">Está en una compra: para cambiarlo, primero sacala de la compra.</span>' :
      (d.facturaCompleta ? '<button type="button" class="link-gris" data-corregir="' + esc(d.id) + '">✏️ Corregir</button>' : '') +
      '<button type="button" class="link-gris" data-releer="' + esc(d.id) + '">🔁 Leer de nuevo</button>' +
-     '<button type="button" class="link-gris" data-papel="' + esc(d.id) + '">Es otro documento…</button>') + '</div>';
+     '<button type="button" class="link-gris" data-papel="' + esc(d.id) + '">Es otro documento…</button>' + borrar) + '</div>';
+}
+/** Feli (23/12): "🗑 Eliminar" (queda en Eliminados) y "↩️ Recuperar". Si era una factura con copias, la copia toma su lugar. */
+async function eliminarDocUI(id, recuperar, despues) {
+  if (!recuperar && !(await dialogo({ titulo: '🗑 Eliminar', texto: '¿Eliminar este documento? Sale de Facturas y de la impresora y queda en Documentos → Eliminados, por si hay que recuperarlo. Si llegó más de una vez, queda la otra copia. El mail no se toca.',
+      botones: [{ texto: 'Eliminar', clase: 'btn', valor: true }, { texto: 'Volver', valor: null }] }))) return;
+  const r = await api(recuperar ? 'recuperarDocumento' : 'eliminarDocumento', id);
+  if (!r.ok) return aviso(r.sinConexion ? '📶 Hace falta señal.' : r.error, 'bad');
+  aviso(recuperar ? (r.repetida ? 'Recuperado. Como ya hay otra copia para cargar, queda como repetida.' : 'Listo: se recuperó.')
+                  : 'Listo: se eliminó.' + (r.queda ? ' Queda la otra copia, en Facturas.' : ''));
+  MF.docs = {}; MF.docs[id] = r;
+  if (MF.datos) MF.datos.docs = MF.datos.docs.map(function (x) { return x.id === id ? Object.assign({}, x, r) : x; });
+  if (despues) despues(r);
 }
 const PAPELES_ELEGIR = ['Factura', 'Nota de crédito', 'Nota de débito', 'Remito', 'Recibo', 'Resumen de cuenta', 'Presupuesto', 'Orden de pago', 'Otro papel'];
 async function releerDocUI(id, conPapel, despues) {
@@ -1507,6 +1526,7 @@ $('s-cfacturas').addEventListener('click', function (e) {
   else if (b.dataset.ver) verArchivo(b.dataset.ver);
   else if (b.dataset.vermail) verMailDoc(b.dataset.vermail, pintarMails);
   else if (b.dataset.releer || b.dataset.papel) releerDocUI(b.dataset.releer || b.dataset.papel, !!b.dataset.papel, function () { pintarMails(); });
+  else if (b.dataset.eliminar || b.dataset.recuperar) eliminarDocUI(b.dataset.eliminar || b.dataset.recuperar, !!b.dataset.recuperar, function () { pintarMails(); cargarMails(); });
   else if (b.dataset.corregir) corregirDocUI(b.dataset.corregir, function () { pintarMails(); });
   else if (b.dataset.nota) agregarNotaUI(b, function () { delete MF.docs[b.dataset.nota]; Object.keys(MF.docs).forEach(function (k) { if (MF.docs[k].notasEn === b.dataset.nota) abrirOtraVez(k); }); abrirOtraVez(b.dataset.nota); });
   else if (b.dataset.entablero) {
@@ -2161,6 +2181,7 @@ async function accionFactura(que, doc) {
   } else if (que === 'compra') return elegirCompraDeFactura(d);
   if (!x) return;
   if (!x.ok) return aviso(x.sinConexion ? '📶 Hace falta señal.' : x.error, 'bad');
+  if (que === 'descartar' && x.queda) aviso('Descartada. Queda la otra copia, en Entrantes.');
   if (!doc || CD.id === id) cargarDoc();
   cargarFacturasT();
 }
@@ -2210,6 +2231,7 @@ $('s-cdoc').addEventListener('click', function (e) {
   else if (b.dataset.ver) verArchivo(b.dataset.ver);
   else if (b.dataset.vermail) verMailDoc(b.dataset.vermail, pintarDoc);
   else if (b.dataset.releer || b.dataset.papel) releerDocUI(b.dataset.releer || b.dataset.papel, !!b.dataset.papel, function (r) { CD.d = r; pintarDoc(); cargarFacturasT(); });
+  else if (b.dataset.eliminar || b.dataset.recuperar) eliminarDocUI(b.dataset.eliminar || b.dataset.recuperar, !!b.dataset.recuperar, function (r) { CD.d = r; pintarDoc(); cargarFacturasT(); });
   else if (b.dataset.corregir) corregirDocUI(b.dataset.corregir, function (r) { CD.d = r; pintarDoc(); cargarFacturasT(); });
   else if (b.dataset.nota) agregarNotaUI(b, cargarDoc);
   else if (b.dataset.peg) accionPegado(b, function () { cargarDoc(); cargarFacturasT(); });
